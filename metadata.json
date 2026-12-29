@@ -1,0 +1,6 @@
+{
+  "name": "ExamScript Engineering",
+  "description": "University-grade engineering question solver generating step-by-step academic solutions, labelled technical diagrams, and realistic handwritten examination answer sheets.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
