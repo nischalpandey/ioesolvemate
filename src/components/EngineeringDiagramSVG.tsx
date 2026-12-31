@@ -1,7 +1,10 @@
 import { Maximize2, Minimize2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { DiagramElement, EngineeringDiagram } from '../types/exam';
+import { buildChartScene } from '../utils/chartEngine';
 import { computeResolvedDiagramLabels } from '../utils/diagramLayout';
+import { latexToReadableUnicode } from '../utils/mathText';
+import { RichMathText } from './MathBlock';
 
 interface EngineeringDiagramSVGProps {
   diagram: EngineeringDiagram;
@@ -46,15 +49,27 @@ function wrapBlockLines(raw: string | undefined, maxWidthPx: number): string[] {
   return out.slice(0, 4);
 }
 
+function markerForColor(stroke: string): string | undefined {
+  if (stroke === '#b91c1c') return 'url(#arrow-red)';
+  if (stroke === '#1d4ed8') return 'url(#arrow-blue)';
+  return 'url(#arrow-dark)';
+}
+
 export function EngineeringDiagramSVG({ diagram }: EngineeringDiagramSVGProps) {
   const [expanded, setExpanded] = useState(false);
   const elements = useMemo(() => diagram.elements || [], [diagram.elements]);
-  const resolvedLabels = useMemo(() => computeResolvedDiagramLabels(elements), [elements]);
+  const chartScene = useMemo(() => buildChartScene(diagram), [diagram]);
+  const resolvedLabels = useMemo(
+    () => (chartScene ? new Map() : computeResolvedDiagramLabels(elements)),
+    [chartScene, elements]
+  );
 
   return (
     <figure className="border border-slate-200 bg-white rounded-xl overflow-hidden shadow-xs">
       <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-4">
-        <figcaption className="text-sm font-semibold text-slate-800 truncate">{diagram.title}</figcaption>
+        <figcaption className="text-sm font-semibold text-slate-800 truncate">
+          <RichMathText text={diagram.title} />
+        </figcaption>
         <div className="flex items-center gap-3 shrink-0">
           <span className="text-xs font-mono text-slate-500 whitespace-nowrap uppercase">
             {diagram.diagramType.replace('_', ' / ')}
@@ -94,9 +109,131 @@ export function EngineeringDiagramSVG({ diagram }: EngineeringDiagramSVGProps) {
             </pattern>
           </defs>
 
-          <rect x="0" y="0" width="600" height="340" fill="url(#draft-grid)" rx="4" />
+          <rect x="0" y="0" width="600" height="340" fill={chartScene ? '#ffffff' : 'url(#draft-grid)'} rx="4" />
+
+          {chartScene && (
+            <g>
+              {chartScene.circles.map((c, idx) => (
+                <circle
+                  key={`cc-${idx}`}
+                  cx={c.cx}
+                  cy={c.cy}
+                  r={c.r}
+                  fill={c.fill || 'none'}
+                  stroke={c.stroke}
+                  strokeWidth={c.width}
+                  strokeDasharray={c.dashed ? '5 4' : undefined}
+                />
+              ))}
+
+              {chartScene.lines.map((l, idx) => (
+                <line
+                  key={`cl-${idx}`}
+                  x1={l.x1}
+                  y1={l.y1}
+                  x2={l.x2}
+                  y2={l.y2}
+                  stroke={l.stroke}
+                  strokeWidth={l.width}
+                  strokeDasharray={l.dashed ? '5 4' : undefined}
+                  markerStart={l.arrowStart ? markerForColor(l.stroke) : undefined}
+                  markerEnd={l.arrowEnd ? markerForColor(l.stroke) : undefined}
+                />
+              ))}
+
+              {chartScene.polylines.map((pl, idx) => {
+                if (pl.points.length < 2) return null;
+                const ptsStr = pl.points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+                const midIdx = Math.floor(pl.points.length / 2);
+                const mFrom = pl.points[Math.max(0, midIdx - 1)];
+                const mTo = pl.points[Math.min(pl.points.length - 1, midIdx)];
+                return (
+                  <g key={`cp-${idx}`}>
+                    {pl.closed ? (
+                      <polygon
+                        points={ptsStr}
+                        fill={pl.fill || 'none'}
+                        stroke={pl.stroke}
+                        strokeWidth={pl.width}
+                        strokeDasharray={pl.dashed ? '5 4' : undefined}
+                        strokeLinejoin="round"
+                      />
+                    ) : (
+                      <polyline
+                        points={ptsStr}
+                        fill={pl.fill || 'none'}
+                        stroke={pl.stroke}
+                        strokeWidth={pl.width}
+                        strokeDasharray={pl.dashed ? '5 4' : undefined}
+                        strokeLinejoin="round"
+                        markerEnd={pl.arrowEnd ? markerForColor(pl.stroke) : undefined}
+                      />
+                    )}
+                    {pl.arrowMid && mFrom && mTo && (
+                      <line
+                        x1={mFrom.x}
+                        y1={mFrom.y}
+                        x2={mTo.x}
+                        y2={mTo.y}
+                        stroke="transparent"
+                        strokeWidth={pl.width}
+                        markerEnd={markerForColor(pl.stroke)}
+                      />
+                    )}
+                  </g>
+                );
+              })}
+
+              {chartScene.markers.map((m, idx) => {
+                const rad = m.radius ?? 4;
+                if (m.kind === 'cross') {
+                  return (
+                    <g key={`cm-${idx}`}>
+                      <line x1={m.x - rad} y1={m.y - rad} x2={m.x + rad} y2={m.y + rad} stroke={m.color} strokeWidth="2.2" />
+                      <line x1={m.x - rad} y1={m.y + rad} x2={m.x + rad} y2={m.y - rad} stroke={m.color} strokeWidth="2.2" />
+                    </g>
+                  );
+                }
+                if (m.kind === 'circle') {
+                  return (
+                    <circle
+                      key={`cm-${idx}`}
+                      cx={m.x}
+                      cy={m.y}
+                      r={rad}
+                      fill="#ffffff"
+                      stroke={m.color}
+                      strokeWidth="2.1"
+                    />
+                  );
+                }
+                return <circle key={`cm-${idx}`} cx={m.x} cy={m.y} r={rad} fill={m.color} />;
+              })}
+
+              {chartScene.texts.map((t, idx) => (
+                <text
+                  key={`ct-${idx}`}
+                  x={t.x}
+                  y={t.y}
+                  textAnchor={t.align === 'left' ? 'start' : t.align === 'right' ? 'end' : 'middle'}
+                  dominantBaseline="middle"
+                  fontSize={t.fontSize ?? 11}
+                  fontWeight={t.bold ? '700' : '500'}
+                  fontFamily="IBM Plex Mono, monospace"
+                  fill={t.color || '#0f172a'}
+                  stroke={t.halo ? '#ffffff' : undefined}
+                  strokeWidth={t.halo ? 3.5 : undefined}
+                  strokeLinejoin="round"
+                  style={t.halo ? { paintOrder: 'stroke fill' } : undefined}
+                >
+                  {latexToReadableUnicode(t.text)}
+                </text>
+              ))}
+            </g>
+          )}
 
           {/* Pass 1: Crisp Engineering Geometry */}
+          {!chartScene && (
           <g>
             {elements.map((el, idx) => {
               const color = getStrokeColor(el);
@@ -546,8 +683,10 @@ export function EngineeringDiagramSVG({ diagram }: EngineeringDiagramSVGProps) {
               }
             })}
           </g>
+          )}
 
           {/* Pass 2: De-collided Labels Rendered on Top with Crisp White Halo Backing */}
+          {!chartScene && (
           <g>
             {Array.from(resolvedLabels.values()).map((lbl) => (
               <text
@@ -569,11 +708,12 @@ export function EngineeringDiagramSVG({ diagram }: EngineeringDiagramSVGProps) {
               </text>
             ))}
           </g>
+          )}
         </svg>
       </div>
       {diagram.caption && (
         <div className="px-4 py-2 border-t border-slate-100 text-xs text-slate-600 bg-slate-50/60">
-          {diagram.caption}
+          <RichMathText text={diagram.caption} />
         </div>
       )}
     </figure>

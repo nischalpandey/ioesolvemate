@@ -1,6 +1,7 @@
 import { CheckCircle2, Loader2, Play, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { IndexedQuestion, SolvedQuestion } from '../types/exam';
+import { RichMathText } from './MathBlock';
 
 interface PaperQuestionPickerProps {
   indexedQuestions: IndexedQuestion[];
@@ -173,7 +174,7 @@ export function PaperQuestionPicker({
                 </span>
               </div>
               <p className="text-[11px] text-slate-600 line-clamp-2 leading-snug">
-                {q.questionStatement}
+                <RichMathText text={q.questionStatement} />
               </p>
             </button>
           );

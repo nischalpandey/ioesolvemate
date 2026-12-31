@@ -1,14 +1,10 @@
 import { CheckCircle2 } from 'lucide-react';
 import { SolvedQuestion } from '../types/exam';
 import { EngineeringDiagramSVG } from './EngineeringDiagramSVG';
-import { MathBlock } from './MathBlock';
+import { MathBlock, RichMathText } from './MathBlock';
 
 interface CleanAcademicViewProps {
   question: SolvedQuestion;
-}
-
-function formatArrows(text: string): string {
-  return (text || '').replace(/=>/g, '⇒');
 }
 
 export function CleanAcademicView({ question }: CleanAcademicViewProps) {
@@ -26,7 +22,7 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
           <span className="capitalize">{question.questionType.replace('_', ' ')}</span>
         </div>
         <h2 className="text-xl sm:text-2xl font-semibold text-slate-900 leading-snug">
-          {question.questionStatement}
+          <RichMathText text={question.questionStatement} />
         </h2>
       </header>
 
@@ -46,10 +42,19 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
               <tbody className="divide-y divide-slate-100">
                 {question.givenData.map((g, i) => (
                   <tr key={i} className="hover:bg-slate-50/50">
-                    <td className="py-2 px-3 text-slate-700">{g.description}</td>
-                    <td className="py-2 px-3 font-mono text-slate-900">{g.symbol}</td>
+                    <td className="py-2 px-3 text-slate-700">
+                      <RichMathText text={g.description} />
+                    </td>
+                    <td className="py-2 px-3 font-mono text-slate-900">
+                      <RichMathText text={g.symbol} />
+                    </td>
                     <td className="py-2 px-3 font-mono tabular-nums text-right text-slate-900">
-                      {g.value} <span className="text-slate-500">{g.unit}</span>
+                      <RichMathText text={g.value} />{' '}
+                      {g.unit && (
+                        <span className="text-slate-500">
+                          <RichMathText text={g.unit} />
+                        </span>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -63,7 +68,7 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
       {question.relevantTheory && (
         <section>
           <p className="text-[15px] leading-relaxed text-slate-700 max-w-4xl">
-            {formatArrows(question.relevantTheory)}
+            <RichMathText text={question.relevantTheory} />
           </p>
         </section>
       )}
@@ -73,13 +78,15 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
         <section className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {question.requiredFormulas.map((f, idx) => (
             <div key={idx} className="border border-slate-200 rounded-lg p-4 bg-slate-50/50 space-y-2">
-              <div className="text-xs font-medium text-slate-600">{f.name}</div>
+              <div className="text-xs font-medium text-slate-600">
+                <RichMathText text={f.name} />
+              </div>
               <div className="bg-white border border-slate-200 rounded-md px-3 py-2 text-slate-900">
-                <MathBlock latex={f.latex} displayMode={true} />
+                <MathBlock latex={f.latex || f.handwrittenText} displayMode={true} />
               </div>
               {f.variablesNote && (
                 <p className="text-xs text-slate-500 leading-relaxed">
-                  {formatArrows(f.variablesNote)}
+                  <RichMathText text={f.variablesNote} />
                 </p>
               )}
             </div>
@@ -103,20 +110,20 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
             <div key={idx} className="p-4 sm:p-5 space-y-2.5">
               <div className="flex items-baseline justify-between gap-4">
                 <h4 className="text-sm font-semibold text-slate-900">
-                  Step {idx + 1}: {step.stepTitle}
+                  Step {idx + 1}: <RichMathText text={step.stepTitle} />
                 </h4>
                 {step.intermediateResult && (
                   <span className="text-xs font-mono text-blue-700 tabular-nums shrink-0">
-                    ⇒ {formatArrows(step.intermediateResult)}
+                    ⇒ <RichMathText text={step.intermediateResult} />
                   </span>
                 )}
               </div>
               <p className="text-sm text-slate-700 leading-relaxed">
-                {formatArrows(step.explanation)}
+                <RichMathText text={step.explanation} />
               </p>
-              {step.latexEquation && (
+              {(step.latexEquation || step.handwrittenEquation) && (
                 <div className="bg-slate-50 border border-slate-200/80 rounded-md px-4 py-2.5 text-slate-900">
-                  <MathBlock latex={step.latexEquation} displayMode={true} />
+                  <MathBlock latex={step.latexEquation || step.handwrittenEquation || ''} displayMode={true} />
                 </div>
               )}
               {step.diagram && (
@@ -134,14 +141,16 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
         <section className="space-y-4">
           {question.tables.map((tbl, idx) => (
             <div key={idx} className="space-y-2">
-              <h4 className="text-sm font-semibold text-slate-900">{tbl.title}</h4>
+              <h4 className="text-sm font-semibold text-slate-900">
+                <RichMathText text={tbl.title} />
+              </h4>
               <div className="border border-slate-200 rounded-lg overflow-x-auto">
                 <table className="w-full text-sm text-left">
                   <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
                     <tr>
                       {tbl.headers.map((h, hIdx) => (
                         <th key={hIdx} className="py-2.5 px-3 font-medium whitespace-nowrap">
-                          {h}
+                          <RichMathText text={h} />
                         </th>
                       ))}
                     </tr>
@@ -151,7 +160,7 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
                       <tr key={rIdx}>
                         {row.map((cell, cIdx) => (
                           <td key={cIdx} className="py-2 px-3 font-mono tabular-nums text-slate-700">
-                            {formatArrows(cell)}
+                            <RichMathText text={cell} />
                           </td>
                         ))}
                       </tr>
@@ -166,20 +175,23 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
 
       {/* Direct Boxed Final Answer */}
       <section className="border border-blue-200 bg-blue-50/40 rounded-lg p-5 space-y-3">
-        {question.finalAnswer.latexResult && (
+        {(question.finalAnswer.latexResult || question.finalAnswer.handwrittenResult) && (
           <div className="bg-white border border-blue-200 rounded-md px-4 py-3 text-slate-900 flex items-center gap-3">
             <CheckCircle2 className="w-4 h-4 text-blue-700 shrink-0" />
             <div className="flex-1 min-w-0">
-              <MathBlock latex={question.finalAnswer.latexResult} displayMode={true} />
+              <MathBlock
+                latex={question.finalAnswer.latexResult || question.finalAnswer.handwrittenResult}
+                displayMode={true}
+              />
             </div>
           </div>
         )}
         <p className="text-sm text-slate-800 leading-relaxed">
-          {formatArrows(question.finalAnswer.summaryText)}
+          <RichMathText text={question.finalAnswer.summaryText} />
         </p>
         {question.finalAnswer.verificationNote && (
           <p className="text-xs text-slate-600 font-mono">
-            {formatArrows(question.finalAnswer.verificationNote)}
+            <RichMathText text={question.finalAnswer.verificationNote} />
           </p>
         )}
       </section>
@@ -188,7 +200,7 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
       <footer className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-slate-200">
         <div>
           <p className="text-sm text-slate-700 leading-relaxed">
-            {formatArrows(question.conclusion)}
+            <RichMathText text={question.conclusion} />
           </p>
         </div>
 
@@ -200,7 +212,7 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
             <ul className="space-y-1 text-xs text-slate-600">
               {question.examinerMarkingScheme.map((m, idx) => (
                 <li key={idx} className="font-mono tabular-nums">
-                  • {formatArrows(m)}
+                  • <RichMathText text={m} />
                 </li>
               ))}
             </ul>

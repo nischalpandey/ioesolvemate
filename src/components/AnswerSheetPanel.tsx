@@ -8,6 +8,7 @@ import {
 import { CleanAcademicView } from './CleanAcademicView';
 import { EngineeringDiagramSVG } from './EngineeringDiagramSVG';
 import { HandwrittenSheetViewer } from './HandwrittenSheetViewer';
+import { RichMathText } from './MathBlock';
 
 export type AnswerSheetTab = OutputMode | 'diagrams';
 
@@ -104,7 +105,7 @@ export function AnswerSheetPanel({
       <div className="bg-white border border-slate-200 rounded-xl px-5 py-4 flex flex-wrap items-center justify-between gap-4 no-print">
         <div className="min-w-0 space-y-1">
           <h2 className="text-base sm:text-lg font-semibold text-slate-900 truncate">
-            {paper.paperTitle}
+            <RichMathText text={paper.paperTitle} />
           </h2>
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
             <span>{paper.detectedBranch}</span>

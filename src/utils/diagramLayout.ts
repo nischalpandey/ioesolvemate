@@ -1,4 +1,5 @@
 import { DiagramElement } from '../types/exam';
+import { latexToReadableUnicode } from './mathText';
 
 export interface PlacedLabel {
   id: number;
@@ -336,16 +337,19 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         return;
     }
 
+    const cleanText = latexToReadableUnicode(text);
+    if (!cleanText) return;
+
     const placed: PlacedLabel = {
       id: idx,
-      text,
+      text: cleanText,
       x,
       y,
       align,
       fontSize,
       bold,
       color: el.color,
-      width: estimateTextWidth(text, fontSize),
+      width: estimateTextWidth(cleanText, fontSize),
       height: fontSize + 6,
     };
     clampToCanvas(placed);

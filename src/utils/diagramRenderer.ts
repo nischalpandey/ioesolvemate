@@ -1,5 +1,7 @@
 import { DiagramElement, EngineeringDiagram } from '../types/exam';
+import { buildChartScene } from './chartEngine';
 import { computeResolvedDiagramLabels } from './diagramLayout';
+import { latexToReadableUnicode } from './mathText';
 
 // Deterministic PRNG for realistic organic pencil jitter without flicker on re-render
 function mulberry32(seed: number) {
@@ -152,7 +154,7 @@ export function drawEngineeringDiagramOnCanvas(
     if (!text) return;
     if (!allowInternalLabel && !withHalo) return;
 
-    const rawLines = String(text).split('\n').map((l) => l.trim()).filter(Boolean);
+    const rawLines = latexToReadableUnicode(String(text)).split('\n').map((l) => l.trim()).filter(Boolean);
     if (rawLines.length === 0) return;
 
     ctx.save();
@@ -205,6 +207,140 @@ export function drawEngineeringDiagramOnCanvas(
     });
     ctx.restore();
   };
+
+  const chartScene = buildChartScene(diagram);
+  if (chartScene) {
+    const mapChartColor = (hex?: string) => {
+      if (!hex) return pencilColor;
+      const lower = hex.toLowerCase();
+      if (lower === '#e2e8f0' || lower === '#f1f5f9') return 'rgba(100, 116, 139, 0.28)';
+      if (lower === '#cbd5e1') return 'rgba(71, 85, 105, 0.45)';
+      if (lower === '#94a3b8' || lower === '#64748b' || lower === '#475569') return 'rgba(51, 65, 85, 0.72)';
+      if (lower === '#b91c1c') return '#8f1d22';
+      if (lower === '#1d4ed8' || lower === '#0284c7' || lower === '#0369a1') return '#163d8a';
+      if (lower === '#15803d' || lower === '#0f766e') return '#145a32';
+      return pencilColor;
+    };
+
+    for (const c of chartScene.circles) {
+      ctx.save();
+      ctx.strokeStyle = mapChartColor(c.stroke);
+      ctx.lineWidth = Math.max(0.9, c.width * s);
+      if (c.dashed) ctx.setLineDash([6 * s, 4 * s]);
+      ctx.beginPath();
+      ctx.arc(tx(c.cx), ty(c.cy), ts(c.r), 0, Math.PI * 2);
+      if (c.fill && c.fill !== 'none') {
+        ctx.fillStyle = c.fill;
+        ctx.fill();
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const l of chartScene.lines) {
+      ctx.save();
+      ctx.strokeStyle = mapChartColor(l.stroke);
+      ctx.lineWidth = Math.max(0.85, l.width * s);
+      if (l.dashed) ctx.setLineDash([6 * s, 4 * s]);
+      const x1 = tx(l.x1);
+      const y1 = ty(l.y1);
+      const x2 = tx(l.x2);
+      const y2 = ty(l.y2);
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (l.arrowEnd) pencilArrowHead(ctx, x1, y1, x2, y2, 8 * s, rng);
+      if (l.arrowStart) pencilArrowHead(ctx, x2, y2, x1, y1, 8 * s, rng);
+      ctx.restore();
+    }
+
+    for (const pl of chartScene.polylines) {
+      if (pl.points.length < 2) continue;
+      ctx.save();
+      ctx.strokeStyle = mapChartColor(pl.stroke);
+      ctx.lineWidth = Math.max(0.95, pl.width * s);
+      if (pl.dashed) ctx.setLineDash([6 * s, 4 * s]);
+      ctx.beginPath();
+      ctx.moveTo(tx(pl.points[0].x), ty(pl.points[0].y));
+      for (let i = 1; i < pl.points.length; i++) {
+        ctx.lineTo(tx(pl.points[i].x), ty(pl.points[i].y));
+      }
+      if (pl.closed) ctx.closePath();
+      if (pl.fill && pl.fill !== 'none') {
+        ctx.fillStyle = pl.fill.includes('248, 250') ? 'rgba(250, 246, 232, 0.92)' : 'rgba(22, 61, 138, 0.08)';
+        ctx.fill();
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (pl.arrowEnd) {
+        const prev = pl.points[pl.points.length - 2];
+        const last = pl.points[pl.points.length - 1];
+        pencilArrowHead(ctx, tx(prev.x), ty(prev.y), tx(last.x), ty(last.y), 8 * s, rng);
+      }
+      if (pl.arrowMid && pl.points.length >= 3) {
+        const midIdx = Math.floor(pl.points.length / 2);
+        const m0 = pl.points[midIdx - 1];
+        const m1 = pl.points[midIdx];
+        pencilArrowHead(ctx, tx(m0.x), ty(m0.y), tx(m1.x), ty(m1.y), 7.5 * s, rng);
+      }
+      ctx.restore();
+    }
+
+    for (const m of chartScene.markers) {
+      ctx.save();
+      const mCol = mapChartColor(m.color);
+      const rad = ts(m.radius ?? 4);
+      const mx = tx(m.x);
+      const my = ty(m.y);
+      ctx.strokeStyle = mCol;
+      ctx.fillStyle = mCol;
+      ctx.lineWidth = Math.max(1.6, 2.1 * s);
+      if (m.kind === 'cross') {
+        ctx.beginPath();
+        ctx.moveTo(mx - rad, my - rad);
+        ctx.lineTo(mx + rad, my + rad);
+        ctx.moveTo(mx - rad, my + rad);
+        ctx.lineTo(mx + rad, my - rad);
+        ctx.stroke();
+      } else if (m.kind === 'circle') {
+        ctx.beginPath();
+        ctx.arc(mx, my, rad, 0, Math.PI * 2);
+        ctx.fillStyle = '#faf6e8';
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.beginPath();
+        ctx.arc(mx, my, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    for (const t of chartScene.texts) {
+      ctx.save();
+      const fontPx = Math.max(10.5, Math.round((t.fontSize ?? 11) * 1.18 * s));
+      ctx.font = `${t.bold ? '700' : '600'} ${fontPx}px "Patrick Hand", "Kalam", cursive`;
+      ctx.textAlign = t.align === 'left' ? 'left' : t.align === 'right' ? 'right' : 'center';
+      ctx.textBaseline = 'middle';
+      const x = tx(t.x);
+      const y = ty(t.y);
+      const cleanChartText = latexToReadableUnicode(t.text);
+      if (t.halo) {
+        ctx.strokeStyle = '#faf6e8';
+        ctx.lineWidth = Math.max(3, 4.5 * s);
+        ctx.lineJoin = 'round';
+        ctx.strokeText(cleanChartText, x, y);
+      }
+      ctx.fillStyle = mapChartColor(t.color);
+      ctx.fillText(cleanChartText, x, y);
+      ctx.restore();
+    }
+
+    ctx.restore();
+    return;
+  }
 
   const elements = diagram.elements || [];
   const resolvedLabels = computeResolvedDiagramLabels(elements);

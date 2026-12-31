@@ -14,6 +14,7 @@ import {
 import { ChangeEvent, DragEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { AnswerSheetPanel, AnswerSheetTab } from './components/AnswerSheetPanel';
 import { MarketingHomePage } from './components/MarketingHomePage';
+import { RichMathText } from './components/MathBlock';
 import { PaperQuestionPicker } from './components/PaperQuestionPicker';
 import {
   EngineeringBranch,
@@ -1421,7 +1422,7 @@ export default function App() {
                         · {paper.questions.length} Q
                       </div>
                       <h3 className="text-base font-semibold text-slate-900 line-clamp-2">
-                        {paper.paperTitle}
+                        <RichMathText text={paper.paperTitle} />
                       </h3>
                       <p className="text-xs text-slate-400 font-mono">
                         {new Date(paper.createdAt).toLocaleString()}

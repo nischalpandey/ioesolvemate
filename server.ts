@@ -5,6 +5,11 @@ import mammoth from 'mammoth';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
+import {
+  latexToReadableUnicode,
+  normalizeLatexExpression,
+  normalizeMixedMathText,
+} from './src/utils/mathText.ts';
 
 dotenv.config();
 
@@ -336,71 +341,374 @@ const ai = new GoogleGenAI({
   httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
 });
 
+const CHART_SPEC_SCHEMA = {
+  type: 'object',
+  description:
+    'Mathematical chart specification rendered with exact engineering precision. Provide this (with elements: []) whenever the question involves a Smith chart, Bode plot, Nyquist/polar/phasor plot, s/z-plane pole-zero/root locus, or quantitative XY/semi-log graph.',
+  properties: {
+    kind: {
+      type: 'string',
+      description: 'One of: smith_chart | bode_plot | xy_plot | polar_plot | pole_zero',
+    },
+    smithChart: {
+      type: 'object',
+      properties: {
+        z0: { type: 'number', description: 'Characteristic impedance Z0 in ohms (default 50).' },
+        mode: { type: 'string', description: 'impedance | admittance | immittance' },
+        vswrCircles: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              vswr: { type: 'number' },
+              label: { type: 'string' },
+            },
+            required: ['vswr'],
+          },
+        },
+        points: {
+          type: 'array',
+          description: 'Normalized points z = r + jx (or admittance y = g + jb when kind="y").',
+          items: {
+            type: 'object',
+            properties: {
+              r: { type: 'number', description: 'Normalized resistance r (or conductance g if kind="y").' },
+              x: { type: 'number', description: 'Normalized reactance x (or susceptance b if kind="y").' },
+              label: { type: 'string' },
+              kind: { type: 'string', description: 'z | y | match' },
+            },
+            required: ['r', 'x', 'label'],
+          },
+        },
+        arcs: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              fromR: { type: 'number' },
+              fromX: { type: 'number' },
+              toR: { type: 'number' },
+              toX: { type: 'number' },
+              fromKind: { type: 'string', description: 'z | y | match' },
+              toKind: { type: 'string', description: 'z | y | match' },
+              arcType: {
+                type: 'string',
+                description: 'constant_r | constant_x | constant_vswr | inversion | straight',
+              },
+              label: { type: 'string' },
+            },
+            required: ['fromR', 'fromX', 'toR', 'toX'],
+          },
+        },
+        annotations: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['points'],
+    },
+    bodePlot: {
+      type: 'object',
+      description:
+        'Open-loop transfer function G(s)H(s) = K * prod(1+s/wz) / (s^N * prod(1+s/wp)) for exact semi-log Bode magnitude & phase. Represent s^N poles at origin strictly via systemType = N (do NOT include w=0 inside poles[]).',
+      properties: {
+        omegaMin: { type: 'number' },
+        omegaMax: { type: 'number' },
+        kGain: { type: 'number', description: 'DC / Bode gain constant K in standard time-constant form.' },
+        dcGainDb: { type: 'number', description: 'Optional 20*log10(K) if K not given directly.' },
+        systemType: { type: 'number', description: 'Number of poles at origin s^N (e.g. 0, 1, 2).' },
+        zeros: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              w: { type: 'number' },
+              multiplicity: { type: 'number' },
+              rhp: { type: 'boolean' },
+              damping: { type: 'number' },
+              label: { type: 'string' },
+            },
+            required: ['w'],
+          },
+        },
+        poles: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              w: { type: 'number' },
+              multiplicity: { type: 'number' },
+              rhp: { type: 'boolean' },
+              damping: { type: 'number' },
+              label: { type: 'string' },
+            },
+            required: ['w'],
+          },
+        },
+        timeDelaySec: { type: 'number' },
+        showAsymptotic: { type: 'boolean' },
+        gainCrossoverW: { type: 'number' },
+        phaseCrossoverW: { type: 'number' },
+        gainMarginDb: { type: 'number' },
+        phaseMarginDeg: { type: 'number' },
+      },
+    },
+    xyPlot: {
+      type: 'object',
+      properties: {
+        xLabel: { type: 'string' },
+        yLabel: { type: 'string' },
+        xMin: { type: 'number' },
+        xMax: { type: 'number' },
+        yMin: { type: 'number' },
+        yMax: { type: 'number' },
+        xLog: { type: 'boolean' },
+        yLog: { type: 'boolean' },
+        showZeroAxes: { type: 'boolean' },
+        series: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              color: { type: 'string', description: 'default | force | accent | moment | reaction' },
+              dashed: { type: 'boolean' },
+              fill: { type: 'boolean' },
+              points: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    x: { type: 'number' },
+                    y: { type: 'number' },
+                    label: { type: 'string' },
+                  },
+                  required: ['x', 'y'],
+                },
+              },
+            },
+            required: ['name', 'points'],
+          },
+        },
+        markers: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              x: { type: 'number' },
+              y: { type: 'number' },
+              label: { type: 'string' },
+              color: { type: 'string' },
+            },
+            required: ['x', 'y', 'label'],
+          },
+        },
+        vLines: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              x: { type: 'number' },
+              label: { type: 'string' },
+              dashed: { type: 'boolean' },
+            },
+            required: ['x'],
+          },
+        },
+        hLines: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              y: { type: 'number' },
+              label: { type: 'string' },
+              dashed: { type: 'boolean' },
+            },
+            required: ['y'],
+          },
+        },
+      },
+      required: ['xLabel', 'yLabel', 'series'],
+    },
+    polarPlot: {
+      type: 'object',
+      properties: {
+        variant: { type: 'string', description: 'nyquist | polar | phasor | radiation' },
+        maxRadius: { type: 'number' },
+        showUnitCircle: { type: 'boolean' },
+        markMinusOne: { type: 'boolean' },
+        curves: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              color: { type: 'string' },
+              dashed: { type: 'boolean' },
+              arrowMid: { type: 'boolean' },
+              points: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    r: { type: 'number' },
+                    angleDeg: { type: 'number' },
+                    label: { type: 'string' },
+                  },
+                  required: ['r', 'angleDeg'],
+                },
+              },
+            },
+            required: ['points'],
+          },
+        },
+        vectors: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              r: { type: 'number' },
+              angleDeg: { type: 'number' },
+              label: { type: 'string' },
+              color: { type: 'string' },
+            },
+            required: ['r', 'angleDeg', 'label'],
+          },
+        },
+      },
+    },
+    poleZeroPlot: {
+      type: 'object',
+      properties: {
+        domain: { type: 'string', description: 's | z' },
+        xMin: { type: 'number' },
+        xMax: { type: 'number' },
+        yMin: { type: 'number' },
+        yMax: { type: 'number' },
+        poles: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              re: { type: 'number' },
+              im: { type: 'number' },
+              label: { type: 'string' },
+            },
+            required: ['re', 'im'],
+          },
+        },
+        zeros: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              re: { type: 'number' },
+              im: { type: 'number' },
+              label: { type: 'string' },
+            },
+            required: ['re', 'im'],
+          },
+        },
+        loci: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string' },
+              dashed: { type: 'boolean' },
+              points: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    re: { type: 'number' },
+                    im: { type: 'number' },
+                  },
+                  required: ['re', 'im'],
+                },
+              },
+            },
+            required: ['points'],
+          },
+        },
+      },
+      required: ['poles'],
+    },
+  },
+  required: ['kind'],
+};
+
+const DIAGRAM_ELEMENT_SCHEMA = {
+  type: 'object',
+  properties: {
+    type: {
+      type: 'string',
+      description:
+        'line | resistor | capacitor | inductor | voltage_source | current_source | ground | node | diode | opamp | transistor | gate | block | force_arrow | support | udl | curve | dimension | hatch_rect | text',
+    },
+    x: { type: 'number' },
+    y: { type: 'number' },
+    x1: { type: 'number' },
+    y1: { type: 'number' },
+    x2: { type: 'number' },
+    y2: { type: 'number' },
+    w: { type: 'number' },
+    h: { type: 'number' },
+    r: { type: 'number' },
+    offset: { type: 'number' },
+    height: { type: 'number' },
+    label: { type: 'string' },
+    value: { type: 'string' },
+    text: { type: 'string' },
+    style: { type: 'string' },
+    kind: { type: 'string' },
+    gateType: { type: 'string' },
+    shape: { type: 'string' },
+    color: { type: 'string' },
+    arrowStart: { type: 'boolean' },
+    arrowEnd: { type: 'boolean' },
+    arrowMid: { type: 'boolean' },
+    filled: { type: 'boolean' },
+    smooth: { type: 'boolean' },
+    closed: { type: 'boolean' },
+    fill: { type: 'boolean' },
+    dashed: { type: 'boolean' },
+    bold: { type: 'boolean' },
+    align: { type: 'string' },
+    points: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { x: { type: 'number' }, y: { type: 'number' } },
+        required: ['x', 'y'],
+      },
+    },
+  },
+  required: ['type'],
+};
+
+const STEP_DIAGRAM_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: { type: 'string' },
+    diagramType: { type: 'string' },
+    caption: { type: 'string' },
+    elements: { type: 'array', items: DIAGRAM_ELEMENT_SCHEMA },
+  },
+  required: ['title', 'diagramType', 'caption', 'elements'],
+};
+
 const DIAGRAM_SCHEMA = {
   type: 'object',
   properties: {
-    title: { type: 'string', description: 'e.g. Fig. 1.1: Open-Circuit Network to Find V_th' },
+    title: { type: 'string' },
     diagramType: {
       type: 'string',
       description:
-        'One of: circuit, electronic, logic, control, flowchart, fbd, sfd_bmd, thermodynamic, hydraulic, structural, mechanism, graph, network, signal',
+        'circuit | electronic | logic | control | flowchart | fbd | sfd_bmd | thermodynamic | hydraulic | structural | mechanism | graph | network | signal | smith_chart | bode_plot | nyquist_plot | pole_zero | xy_plot',
     },
     caption: { type: 'string' },
+    chartSpec: CHART_SPEC_SCHEMA,
     elements: {
       type: 'array',
-      description:
-        'Geometric engineering primitives inside x:[60..540], y:[45..290]. Keep elements well-spaced with zero overlapping labels.',
-      items: {
-        type: 'object',
-        properties: {
-          type: {
-            type: 'string',
-            description:
-              'Primitive type: line | resistor | capacitor | inductor | voltage_source | current_source | ground | node | diode | opamp | transistor | gate | block | force_arrow | support | udl | curve | dimension | hatch_rect | text',
-          },
-          x: { type: 'number' },
-          y: { type: 'number' },
-          x1: { type: 'number' },
-          y1: { type: 'number' },
-          x2: { type: 'number' },
-          y2: { type: 'number' },
-          w: { type: 'number' },
-          h: { type: 'number' },
-          r: { type: 'number' },
-          offset: { type: 'number' },
-          height: { type: 'number' },
-          label: { type: 'string' },
-          value: { type: 'string' },
-          text: { type: 'string' },
-          style: { type: 'string', description: 'solid | dashed | axis | beam' },
-          kind: { type: 'string', description: 'dc | ac | pin | roller | fixed_left | fixed_right | npn | pnp' },
-          gateType: { type: 'string', description: 'AND | OR | NOT | NAND | NOR | XOR' },
-          shape: { type: 'string', description: 'rect | rounded | diamond | sum | circle' },
-          color: { type: 'string', description: 'default | force | reaction | moment | current | accent' },
-          arrowStart: { type: 'boolean' },
-          arrowEnd: { type: 'boolean' },
-          arrowMid: { type: 'boolean' },
-          filled: { type: 'boolean' },
-          smooth: { type: 'boolean' },
-          closed: { type: 'boolean' },
-          fill: { type: 'boolean' },
-          dashed: { type: 'boolean' },
-          bold: { type: 'boolean' },
-          align: { type: 'string', description: 'left | center | right' },
-          points: {
-            type: 'array',
-            items: {
-              type: 'object',
-              properties: {
-                x: { type: 'number' },
-                y: { type: 'number' },
-              },
-              required: ['x', 'y'],
-            },
-          },
-        },
-        required: ['type'],
-      },
+      items: DIAGRAM_ELEMENT_SCHEMA,
     },
   },
   required: ['title', 'diagramType', 'caption', 'elements'],
@@ -429,7 +737,8 @@ const EXAM_SOLUTION_SCHEMA = {
           },
           questionStatement: {
             type: 'string',
-            description: 'Clean transcription or restatement of the engineering question.',
+            description:
+              'Exact verbatim transcription of the original engineering question. Preserve all text, numbers, units, and mathematical equations inside $...$ using stacked \\frac{num}{den} for fractions (never inline a/b), plus all superscripts, subscripts, roots (\\sqrt{}), exponents, and symbols. Do not alter, simplify, or paraphrase.',
           },
           branch: {
             type: 'string',
@@ -472,11 +781,15 @@ const EXAM_SOLUTION_SCHEMA = {
               type: 'object',
               properties: {
                 name: { type: 'string' },
-                latex: { type: 'string', description: 'Valid LaTeX math expression without $ delimiters.' },
+                latex: {
+                  type: 'string',
+                  description:
+                    'Valid LaTeX math expression without $ delimiters. Always use stacked fractions \\frac{num}{den} (never inline a/b) and preserve all superscripts, subscripts, roots (\\sqrt{}), exponents, and operators.',
+                },
                 handwrittenText: {
                   type: 'string',
                   description:
-                    'Readable single-line or compact handwritten formula using Unicode math symbols (e.g., V_th = V_oc, η = 1 - 1/r^(γ-1), ΣF_y = 0).',
+                    'Clean LaTeX or Unicode math expression (prefer stacked \\frac{num}{den} for fractions).',
                 },
                 variablesNote: { type: 'string' },
               },
@@ -497,17 +810,21 @@ const EXAM_SOLUTION_SCHEMA = {
               properties: {
                 stepTitle: { type: 'string' },
                 explanation: { type: 'string' },
-                latexEquation: { type: 'string', description: 'Valid LaTeX equation without $ delimiters.' },
+                latexEquation: {
+                  type: 'string',
+                  description:
+                    'Valid LaTeX equation without $ delimiters. Always use stacked \\frac{num}{den} (never inline a/b), preserving all superscripts, subscripts, roots, and operators.',
+                },
                 handwrittenEquation: {
                   type: 'string',
-                  description: 'Clean Unicode equation for handwritten answer sheet (e.g. I = 24 / (4 + 8) = 2.0 A).',
+                  description: 'Clean LaTeX or Unicode equation (use stacked \\frac{num}{den} for all fractions).',
                 },
                 keyTermToUnderline: { type: 'string', description: 'Short technical phrase to underline in handwritten mode.' },
                 intermediateResult: { type: 'string' },
                 diagram: {
-                  ...DIAGRAM_SCHEMA,
+                  ...STEP_DIAGRAM_SCHEMA,
                   description:
-                    'Optional step-specific figure (600x340 canvas). Include whenever this step modifies/reduces a circuit, draws an FBD/SFD/BMD, plots a cycle/curve, shows a state/traversal step, or helps an IOE examiner award step marks.',
+                    'Optional step-specific schematic/FBD figure (600x340 canvas). Put mathematical Smith/Bode/XY/Nyquist/Pole-Zero chartSpec plots inside top-level diagrams[].',
                 },
               },
               required: ['stepTitle', 'explanation'],
@@ -536,8 +853,16 @@ const EXAM_SOLUTION_SCHEMA = {
             type: 'object',
             properties: {
               summaryText: { type: 'string' },
-              latexResult: { type: 'string', description: 'LaTeX representation of final answer with SI units.' },
-              handwrittenResult: { type: 'string', description: 'Concise boxed final answer line with SI units.' },
+              latexResult: {
+                type: 'string',
+                description:
+                  'Valid LaTeX representation of the final answer without $ delimiters, using stacked \\frac{num}{den} for any fraction and preserving exact SI units, roots, superscripts, and subscripts.',
+              },
+              handwrittenResult: {
+                type: 'string',
+                description:
+                  'Clean LaTeX or boxed final answer line with SI units (use stacked \\frac{num}{den} for fractions).',
+              },
               verificationNote: { type: 'string' },
             },
             required: ['summaryText', 'handwrittenResult'],
@@ -602,7 +927,8 @@ const INDEX_SCHEMA = {
           },
           questionStatement: {
             type: 'string',
-            description: 'Verbatim complete question text including ALL numbers, units, sub-parts, options, and compact table values needed to solve it without seeing the image.',
+            description:
+              'Exact verbatim complete question text matching the original copy as closely as possible, preserving ALL words, numbers, units, sub-parts, options, compact table values, and mathematical equations inside $...$ with stacked \\frac{num}{den} fractions, superscripts, subscripts, roots (\\sqrt{}), and operators. Do not convert equations to plain text or alter anything.',
           },
           marks: {
             type: 'number',
@@ -697,14 +1023,24 @@ async function callSingleQuestionSolver(params: {
     question.questionType === 'theory' &&
     !question.needsVisualRef;
 
-  const primaryLevel: 'low' | 'medium' = isSimpleTwoMark ? 'low' : 'medium';
+  const isHeavyAnalytical =
+    targetMarks >= 5 ||
+    question.questionType === 'numerical' ||
+    question.questionType === 'derivation' ||
+    question.questionType === 'circuit_design';
+
+  const primaryLevel: 'low' | 'medium' | 'high' = isSimpleTwoMark
+    ? 'low'
+    : isHeavyAnalytical
+      ? 'high'
+      : 'medium';
 
   const expectedStepsGuide =
     targetMarks >= 8
-      ? '5 to 8 thorough solutionSteps (full derivation/working, every sub-part in its own step, equations with ⇒, verification, comparison table if helpful, and overview + step diagrams)'
+      ? '5 to 8 thorough solutionSteps (full derivation/working, every sub-part in its own step, equations with ⇒, verification, comparison/summary table, and overview + step diagrams or Smith/Bode/XY charts)'
       : targetMarks >= 5
-        ? '4 to 6 thorough solutionSteps (every requested sub-part, definition, formula, derivation/calculation step, and diagram addressed completely in its own dedicated step)'
-        : '3 to 4 complete solutionSteps (clear principle, governing formula(s), complete working/explanation of every clause, and mini diagram if helpful)';
+        ? '4 to 6 thorough solutionSteps (every requested sub-part, definition, formula, derivation/calculation step, and diagram/chart addressed completely in its own dedicated step)'
+        : '3 to 4 complete solutionSteps (clear principle, governing formula(s), complete working/explanation of every clause, and mini diagram/chart if helpful)';
 
   const promptText = [
     `Examination Standard: Institute of Engineering (IOE), Tribhuvan University, Nepal`,
@@ -713,11 +1049,18 @@ async function callSingleQuestionSolver(params: {
     `Marks Weightage: ${targetMarks} Marks (write a COMPLETE, full-marks IOE B.E. examination answer calibrated to ${targetMarks} marks; make examinerMarkingScheme sum exactly to ${targetMarks}).`,
     `Engineering Branch: ${branch}`,
     `Exact Question:\n${question.questionStatement}`,
-    `COMPLETENESS REQUIREMENTS (CRITICAL):`,
-    `1. Answer EVERY single sub-question, definition, derivation, table/matrix, diagram, advantage/disadvantage, and numerical part asked in the question. NEVER skip or gloss over any clause or sub-part.`,
-    `2. Do NOT lump multiple definitions or multiple schemes into one short summary paragraph — give EACH distinct sub-part, definition, scheme, or derivation phase its own dedicated step inside solutionSteps with clear formulas (requiredFormulas + handwrittenEquation/latexEquation) and complete technical explanation.`,
+    `MATHEMATICAL NOTATION & VERBATIM PRESERVATION RULES (CRITICAL):`,
+    `- Copy questionStatement faithfully preserving ALL original text, numbers, equations, superscripts, subscripts, roots, operators, and symbols WITHOUT adding, removing, simplifying, or altering the original question.`,
+    `- ALWAYS use LaTeX formatting and ALWAYS write EVERY fraction in stacked format \\frac{numerator}{denominator} (never inline a/b!) in latex, latexEquation, latexResult, handwrittenText, handwrittenEquation, handwrittenResult, and inside $...$ within ALL prose/table/note fields (relevantTheory, variablesNote, stepTitle, explanation, intermediateResult, tables.headers, tables.rows, summaryText, verificationNote, conclusion, examinerMarkingScheme, givenData).`,
+    `- NEVER leave bare LaTeX commands (like \\frac, \\sqrt, \\Gamma, \\Omega) or subscripted symbols (Z_L, Z_0, \\omega_n) unenclosed in prose or table cells — ALWAYS wrap every math expression in balanced $...$ delimiters.`,
+    `- For diagram.title, diagram.caption, and diagram.elements[].label/text, use clean readable symbols (Γ, Ω, ω, β, θ, °, ∠) without raw LaTeX backslashes or $ signs.`,
+    `- Preserve all superscripts (^{...}), subscripts (_{...}), roots (\\sqrt{...}), exponents, integrals, summations, and operators faithfully — NEVER convert mathematical equations into plain text.`,
+    `COMPLETENESS & ACCURACY REQUIREMENTS ("ALL INCLUDES" FULL-MARKS SYSTEM):`,
+    `1. Answer EVERY single sub-question, definition, derivation, table/matrix, chart/graph, advantage/disadvantage, and numerical part asked in the question. NEVER skip or gloss over any clause or sub-part.`,
+    `2. Do NOT lump multiple definitions, schemes, or calculations into one short summary paragraph — give EACH distinct sub-part, calculation phase, or derivation step its own dedicated entry inside solutionSteps with complete formulas (requiredFormulas + latexEquation) and step-by-step substitution.`,
     `3. Aim for ${expectedStepsGuide} so an IOE examiner can award 100% full marks without any missing detail.`,
-    `4. Include an accurate 600x340 labelled diagram in diagrams (and step.diagram for multi-stage circuits/beams/cycles/blocks) whenever a block diagram, architecture, circuit, graph, or mechanism is asked or helps earn full IOE marks.`,
+    `4. MATHEMATICAL CHARTS & ENGINEERING DIAGRAMS: Whenever a question asks for or benefits from a Smith Chart (RF/microwave/stub matching/VSWR), Bode Plot (magnitude/phase/GM/PM), Nyquist/Polar/Phasor plot, Pole-Zero/Root Locus, or XY/Semi-Log Engineering Graph (I-V, P-V/T-S, Torque-Slip, Stress-Strain, SFD/BMD, frequency/step response, BER vs SNR), populate diagram.chartSpec accurately so the exact calibrated chart renders in both handwritten sheets and PDF! For circuits, beams, logic gates, control blocks, and architectures, draw clean primitives in diagram.elements.`,
+    `5. Verify all numerical arithmetic twice (complex impedance/admittance, reflection coefficient Γ, VSWR, dB magnitudes, corner frequencies, phase angles, equilibrium, KVL/KCL) and record a clear verificationNote in finalAnswer.`,
   ].join('\n\n');
 
   const inputBlocks: ContentBlock[] = [
@@ -725,7 +1068,7 @@ async function callSingleQuestionSolver(params: {
     { type: 'text', text: promptText },
   ];
 
-  const runModel = async (model: string, level: 'low' | 'medium' | 'minimal', timeoutMs: number) => {
+  const runModel = async (model: string, level: 'low' | 'medium' | 'high' | 'minimal', timeoutMs: number) => {
     const interaction = await withTimeout(
       ai.interactions.create({
         model,
@@ -749,18 +1092,147 @@ async function callSingleQuestionSolver(params: {
 
   let solved: Record<string, unknown>;
   try {
-    solved = await runModel(HEAVY_SOLVE_MODEL, primaryLevel, primaryLevel === 'medium' ? 55000 : 35000);
+    solved = await runModel(
+      HEAVY_SOLVE_MODEL,
+      primaryLevel,
+      primaryLevel === 'high' ? 65000 : primaryLevel === 'medium' ? 50000 : 35000
+    );
   } catch {
     solved = await runModel(FAST_SOLVE_MODEL, 'low', 40000);
   }
 
-  return {
+  const merged: Record<string, unknown> = {
     ...solved,
     sourceId: question.id,
     paperLabel: question.paperLabel,
     questionNumber: solved.questionNumber || question.questionNumber,
     questionStatement: solved.questionStatement || question.questionStatement,
     marks: typeof solved.marks === 'number' && solved.marks > 0 ? solved.marks : targetMarks,
+  };
+  return sanitizeSolvedQuestion(merged);
+}
+
+function sanitizeDiagramObj(diag: unknown): unknown {
+  if (!diag || typeof diag !== 'object') return diag;
+  const d = diag as Record<string, unknown>;
+  const elements = Array.isArray(d.elements)
+    ? d.elements.map((el) => {
+        if (!el || typeof el !== 'object') return el;
+        const e = el as Record<string, unknown>;
+        return {
+          ...e,
+          ...(typeof e.label === 'string' ? { label: latexToReadableUnicode(e.label) } : {}),
+          ...(typeof e.value === 'string' ? { value: latexToReadableUnicode(e.value) } : {}),
+          ...(typeof e.text === 'string' ? { text: latexToReadableUnicode(e.text) } : {}),
+        };
+      })
+    : d.elements;
+
+  return {
+    ...d,
+    ...(typeof d.title === 'string' ? { title: normalizeMixedMathText(d.title) } : {}),
+    ...(typeof d.caption === 'string' ? { caption: normalizeMixedMathText(d.caption) } : {}),
+    ...(elements !== undefined ? { elements } : {}),
+  };
+}
+
+function sanitizeSolvedQuestion(q: Record<string, unknown>): Record<string, unknown> {
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  const givenData = Array.isArray(q.givenData)
+    ? q.givenData.map((g) => {
+        const item = (g || {}) as Record<string, unknown>;
+        return {
+          ...item,
+          symbol: normalizeMixedMathText(str(item.symbol)),
+          value: normalizeMixedMathText(str(item.value)),
+          unit: normalizeMixedMathText(str(item.unit)),
+          description: normalizeMixedMathText(str(item.description)),
+        };
+      })
+    : q.givenData;
+
+  const requiredFormulas = Array.isArray(q.requiredFormulas)
+    ? q.requiredFormulas.map((f) => {
+        const item = (f || {}) as Record<string, unknown>;
+        const normLatex = normalizeLatexExpression(str(item.latex || item.handwrittenText));
+        const normHand = normalizeLatexExpression(str(item.handwrittenText || item.latex));
+        return {
+          ...item,
+          name: normalizeMixedMathText(str(item.name)),
+          latex: normLatex,
+          handwrittenText: normHand || normLatex,
+          variablesNote: normalizeMixedMathText(str(item.variablesNote)),
+        };
+      })
+    : q.requiredFormulas;
+
+  const diagrams = Array.isArray(q.diagrams) ? q.diagrams.map(sanitizeDiagramObj) : q.diagrams;
+
+  const solutionSteps = Array.isArray(q.solutionSteps)
+    ? q.solutionSteps.map((s) => {
+        const step = (s || {}) as Record<string, unknown>;
+        const normLatexEq = str(step.latexEquation)
+          ? normalizeLatexExpression(str(step.latexEquation))
+          : undefined;
+        const normHandEq = str(step.handwrittenEquation)
+          ? normalizeLatexExpression(str(step.handwrittenEquation))
+          : normLatexEq;
+        return {
+          ...step,
+          stepTitle: normalizeMixedMathText(str(step.stepTitle)),
+          explanation: normalizeMixedMathText(str(step.explanation)),
+          ...(normLatexEq !== undefined ? { latexEquation: normLatexEq } : {}),
+          ...(normHandEq !== undefined ? { handwrittenEquation: normHandEq } : {}),
+          ...(typeof step.intermediateResult === 'string'
+            ? { intermediateResult: normalizeMixedMathText(step.intermediateResult) }
+            : {}),
+          ...(step.diagram ? { diagram: sanitizeDiagramObj(step.diagram) } : {}),
+        };
+      })
+    : q.solutionSteps;
+
+  const tables = Array.isArray(q.tables)
+    ? q.tables.map((t) => {
+        const tbl = (t || {}) as Record<string, unknown>;
+        return {
+          ...tbl,
+          title: normalizeMixedMathText(str(tbl.title)),
+          headers: Array.isArray(tbl.headers) ? tbl.headers.map((h) => normalizeMixedMathText(str(h))) : [],
+          rows: Array.isArray(tbl.rows)
+            ? tbl.rows.map((r) => (Array.isArray(r) ? r.map((c) => normalizeMixedMathText(str(c))) : []))
+            : [],
+        };
+      })
+    : q.tables;
+
+  const fa = (q.finalAnswer && typeof q.finalAnswer === 'object' ? q.finalAnswer : {}) as Record<string, unknown>;
+  const normFinalLatex = str(fa.latexResult || fa.handwrittenResult)
+    ? normalizeLatexExpression(str(fa.latexResult || fa.handwrittenResult))
+    : undefined;
+  const normFinalHand = normalizeLatexExpression(str(fa.handwrittenResult || fa.latexResult));
+
+  return {
+    ...q,
+    questionStatement: normalizeMixedMathText(str(q.questionStatement)),
+    givenData,
+    relevantTheory: normalizeMixedMathText(str(q.relevantTheory)),
+    requiredFormulas,
+    diagrams,
+    solutionSteps,
+    tables,
+    finalAnswer: {
+      ...fa,
+      summaryText: normalizeMixedMathText(str(fa.summaryText)),
+      ...(normFinalLatex !== undefined ? { latexResult: normFinalLatex } : {}),
+      handwrittenResult: normFinalHand || normFinalLatex || str(fa.handwrittenResult),
+      ...(typeof fa.verificationNote === 'string'
+        ? { verificationNote: normalizeMixedMathText(fa.verificationNote) }
+        : {}),
+    },
+    conclusion: normalizeMixedMathText(str(q.conclusion)),
+    examinerMarkingScheme: Array.isArray(q.examinerMarkingScheme)
+      ? q.examinerMarkingScheme.map((m) => normalizeMixedMathText(str(m)))
+      : q.examinerMarkingScheme,
   };
 }
 
@@ -872,7 +1344,9 @@ async function indexPaperQuestions(params: {
     `Preferred Branch Hint: ${branch}`,
     'Rules:',
     '- If multiple exam papers/years appear (e.g. "2082 Bhadra Regular", "2082 Baishakh Back", "2081 Bhadra Regular"), put each paper header in paperLabel (newest paper first if obvious, else document order).',
-    '- Copy EVERY question verbatim including all numbers, units, sub-parts, and any small table values inside questionStatement so each question can be solved independently without re-reading the PDF.',
+    '- Preserve EVERY question text, number, unit, symbol, superscript, subscript, root, exponent, integral/summation, matrix, and equation EXACTLY as printed in the original copy — do NOT simplify, alter, reword, or convert equations into plain text.',
+    '- Wrap mathematical equations/expressions inside questionStatement in $...$ LaTeX delimiters and ALWAYS write fractions in stacked format $\\frac{a}{b}$ (NEVER inline a/b), preserving all superscripts (^{...}), subscripts (_{...}), roots (\\sqrt{...}), and mathematical operators.',
+    '- Copy ALL sub-parts, options, and compact table values inside questionStatement so each question can be solved independently without re-reading the PDF.',
     '- Sum compound mark tags cleanly into marks (e.g. [3+4] => 7, [2+1+4] => 7, [2×4] => 8, [4+6+2] => 12). If no mark tag appears, use 8 for numerical/derivation or 4 for short theory.',
     '- Set needsVisualRef = true ONLY if the question references a printed figure/circuit/beam drawing/table that cannot be represented completely in questionStatement.',
     '- For papers with "Attempt All" or "Write short notes (Any Two)", keep the question intact cleanly.',
@@ -909,7 +1383,7 @@ async function indexPaperQuestions(params: {
       id: `q-${idx + 1}`,
       paperLabel: q.paperLabel || 'Question Paper',
       questionNumber: q.questionNumber || `Q.${idx + 1}`,
-      questionStatement: q.questionStatement || '',
+      questionStatement: normalizeMixedMathText(q.questionStatement || ''),
       marks: typeof q.marks === 'number' && q.marks > 0 ? q.marks : 4,
       questionType: q.questionType || 'hybrid',
       needsVisualRef: Boolean(q.needsVisualRef),
@@ -952,29 +1426,26 @@ CRITICAL TECHNICAL & ACCURACY RULES:
 1. Never invent missing numerical values. If a parameter is missing or illegible in an uploaded photo, explicitly state the assumption or note the ambiguity clearly.
 2. Convert all given quantities cleanly into SI units and maintain consistent significant figures and units on every intermediate and final value.
 3. Verify every calculation twice before producing output. Check KVL/KCL, equilibrium equations (ΣFx=0, ΣFy=0, ΣM=0), thermodynamic laws, sign conventions, and unit dimensions.
-4. For LaTeX fields (latex, latexEquation, latexResult): write clean valid KaTeX-compatible LaTeX WITHOUT surrounding $ or $$ signs (e.g., "R_{th} = \\frac{R_1 R_2}{R_1 + R_2} = 4\\,\\Omega"). Use \\text{...} for units and \\Rightarrow for implies.
-5. For handwrittenText / handwrittenEquation / handwrittenResult: write clear, natural, compact math using Unicode symbols (⇒, Ω, θ, Δ, Σ, ∫, √, ×, ÷, ², ³, α, β, γ, η, μ, π, φ, ω, ≈, ≤, ≥, →, ∠, °) — ALWAYS use real ⇒ instead of =>, and NO raw LaTeX backslashes!
+4. For LaTeX fields (latex, latexEquation, latexResult) AND inline math in prose/tables/notes ($...$): write clean valid KaTeX-compatible LaTeX. ALWAYS represent EVERY fraction in stacked format \\frac{numerator}{denominator} (e.g. \\frac{R_1 R_2}{R_1 + R_2}, \\frac{100}{s(s+2)(s+10)}) — NEVER use inline slash notation a/b for algebraic or numerical fractions! Wrap EVERY symbol, subscripted variable ($Z_L$, $Z_0$, $V^+$), Greek letter ($\\Gamma$, $\\omega_n$, $\\zeta$, $\\Omega$), or formula inside tables, variablesNote, summaryText, verificationNote, and givenData in balanced $...$ delimiters — NEVER emit bare unenclosed LaTeX commands in prose or table cells.
+5. For handwrittenText / handwrittenEquation / handwrittenResult: write clean LaTeX math without $ delimiters (using stacked \\frac{num}{den} for all fractions, ^{...} superscripts, _{...} subscripts, \\sqrt{...} roots, and \\Rightarrow for implies) so both the handwritten answer sheet and PDF draw true stacked numerator-over-denominator fractions and mathematical notation matching the original copy.
+6. Preserve the original questionStatement verbatim (do not add, remove, simplify, or alter any text, numbers, or equations from the original question).
+7. Inside diagram.elements[].label, diagram.elements[].text, and diagram.elements[].value, ALWAYS use clean readable symbols (Γ, Ω, ω, β, θ, °, ∠, V⁺, V⁻) instead of raw LaTeX backslashes or $ delimiters.
 
-ENGINEERING DIAGRAM CANVAS SPECIFICATION (600 x 340 coordinate grid):
-Whenever a diagram helps or is required (circuits, electronics, logic gates, control blocks, FBD, SFD/BMD, thermodynamic cycles, graphs, mechanisms, flowcharts, structures, signals), construct a CLEAN, PROPORTIONAL, TECHNICALLY ACCURATE, ZERO-OVERLAP diagram in the 600x340 coordinate space:
-- Keep ALL geometry strictly within x: 60..540 and y: 45..290 so labels never clip or crowd edges!
-- Keep at least 110px horizontal gap between parallel vertical branches (so vertical component values like "R₂ = 12 Ω" have ample room on the side).
-- Keep at least 95px horizontal gap between side-by-side sub-diagrams (e.g., Original Network vs Thevenin Equivalent), separated by a dashed vertical line.
-- Keep labels concise (e.g., "R₁" with value "4 Ω", "24 V", "P = 12 kN", "I_L"). Never repeat the value inside both label and value (do NOT pass label: "R₁ = 4 Ω" AND value: "4 Ω").
-- Connect circuit wires node-to-node precisely! For example, a series/shunt loop at y=95 and y=255:
-  - voltage_source at (65, 175), wire (65,95)->(65,153) and (65,197)->(65,255)
-  - horizontal resistor from (65,95) to (180,95) with label "R₁", value "4 Ω"
-  - vertical resistor from (180,95) to (180,255) with label "R₂", value "12 Ω"
-  - force_arrow for current placed cleanly away from the midpoint resistor value (e.g. y=205..242), node dots at junctions!
-- For Beams / FBD / SFD-BMD:
-  - Draw beam with style: "beam" from (90,95) to (510,95), supports at exact positions (kind: "pin", "roller", "fixed_left"), force_arrow pointing down onto the beam with label "P = 20 kN", udl across span, and dimension lines cleanly spaced below beam!
-  - Put SFD and BMD in separate stacked diagrams when complex, or use well-separated y-baselines (e.g., y=195 and y=280) with horizontal axis lines (style: "axis") and curve points + fill: true + key value labels spaced apart!
-- For Graphs / Thermodynamic Cycles (P-V, T-S, Stress-Strain, I-V):
-  - Draw perpendicular axes with arrowEnd: true and axis labels ("P (kPa)", "V (m³)"), then draw the cycle using curve with points, arrowMid: true, and state point markers (node at 1, 2, 3, 4 with short labels)!
-- For Control Systems / Flowcharts / Logic Gates:
-  - Space blocks horizontally with >= 55px clear wire gaps for arrows and signal labels (R(s), E(s), C(s)). Use shape: "sum" for summing junction, "rect" for G(s)/H(s), "diamond" for decision, or gate (gateType: "AND"|"OR"|"NOT"|"NAND"|"NOR"|"XOR").
-- Never place two text labels at the same (x, y) coordinates.
-- STEP-BY-STEP FIGURES: Whenever a question involves progressive circuit reduction, network theorems (open-circuiting for V_th, shorting sources for R_th, Norton equivalent, star-delta), beam analysis (FBD, SFD, BMD), block diagram reduction, thermodynamic processes, or multi-stage mechanisms, ATTACH a neat step-specific diagram inside that step's \`diagram\` field (labeled Fig. 1.1, Fig. 1.2, Fig. 1.3, etc.) so every step requiring a visual is illustrated directly in both the handwritten answer sheet and clean academic view.`;
+ENGINEERING DIAGRAMS & MATHEMATICAL CHARTS SPECIFICATION (600 x 340 coordinate grid):
+1. MATHEMATICAL PLOTS & CHARTS (ALWAYS USE \`chartSpec\` + \`elements: []\` WHEN REQUIRED):
+   - SMITH CHART (\`diagramType: "smith_chart"\`, \`chartSpec.kind: "smith_chart"\`): For RF/Microwave, transmission lines, reflection coefficient Γ, VSWR, normalized load z_L = Z_L/Z₀, admittance y_L = 1/z_L, quarter-wave or single/double stub matching! Provide \`z0\`, \`vswrCircles\`, \`points\` (r, x, label, kind: "z"|"y"|"match"), \`arcs\` (constant_vswr, constant_r, constant_x, inversion), and readout \`annotations\`. Our renderer mathematically plots exact constant-r circles, constant-x arcs, wavelength rim, and trajectories!
+   - BODE PLOT (\`diagramType: "bode_plot"\`, \`chartSpec.kind: "bode_plot"\`): For Control Systems, Frequency Response, Filters, Gain Margin (GM), Phase Margin (PM)! Convert G(s)H(s) into standard Bode time-constant form K · ∏(1+s/ωz) / [s^N · ∏(1+s/ωp)] and pass \`kGain\`, \`systemType\` (N), \`zeros\`, \`poles\`, \`showAsymptotic: true\`, plus optional \`gainCrossoverW\`, \`phaseCrossoverW\`, \`gainMarginDb\`, \`phaseMarginDeg\`. Also include a Bode asymptotic slope & corner-frequency table in \`tables\`!
+   - NYQUIST / POLAR / PHASOR PLOT (\`diagramType: "nyquist_plot"\`, \`chartSpec.kind: "polar_plot"\`): For Nyquist stability contours (\`markMinusOne: true\`), polar G(jω) loci, AC machine/power phasor diagrams (\`vectors\`), or antenna radiation patterns!
+   - POLE-ZERO / ROOT LOCUS (\`diagramType: "pole_zero"\`, \`chartSpec.kind: "pole_zero"\`): For s-plane or z-plane pole-zero maps and Root Locus sketches with poles, zeros, and loci branches!
+   - ENGINEERING XY / SEMI-LOG GRAPHS (\`diagramType: "xy_plot"\`, \`chartSpec.kind: "xy_plot"\`): For P-V / T-S thermodynamic cycles, Stress-Strain curves, Torque-Slip curves, Diode/BJT/MOSFET I-V characteristics & load lines (with Q-point \`markers\`), BER vs SNR (\`xLog\`/\`yLog\`), filter/signal magnitude spectra, step responses c(t), and SFD/BMD numeric curves!
+2. CIRCUIT / STRUCTURAL / BLOCK SCHEMATICS (USE \`elements\` in x: 60..540, y: 45..290):
+   - Keep at least 110px horizontal gap between parallel vertical branches and >= 95px horizontal gap between side-by-side sub-diagrams.
+   - Keep labels concise (e.g., "R₁" with value "4 Ω", "24 V", "P = 12 kN", "I_L"). Never repeat the value inside both label and value.
+   - Connect circuit wires node-to-node precisely with node dots at junctions!
+   - For Beams / FBD / SFD-BMD: draw beam with style: "beam", supports ("pin", "roller", "fixed_left"), force_arrow, udl, and clean dimension lines below beam.
+   - For Control Systems / Flowcharts / Logic Gates: space blocks horizontally with >= 55px clear wire gaps for arrows and signal labels.
+   - Never place two text labels at the same (x, y) coordinates.
+   - STEP-BY-STEP FIGURES: Whenever a question involves progressive circuit reduction, network theorems, beam analysis (FBD, SFD, BMD), Smith chart stub matching stages, Bode/Nyquist sketches, or multi-stage mechanisms, ATTACH a neat step-specific diagram or chart inside that step's \`diagram\` field (labeled Fig. 1.1, Fig. 1.2, Fig. 1.3, etc.) so an IOE examiner awards 100% step marks.`;
 
 async function startServer() {
   const app = express();
@@ -1265,6 +1736,13 @@ async function startServer() {
           questions: solvedQuestions,
           indexedQuestions: indexed.questions,
         });
+      } catch (streamErr: unknown) {
+        console.error('SSE solve error:', streamErr);
+        const msg =
+          streamErr instanceof Error
+            ? streamErr.message
+            : 'Unexpected server error while solving question.';
+        sendEvent('error', { error: msg });
       } finally {
         clearInterval(keepaliveTimer);
         if (!res.writableEnded) {
