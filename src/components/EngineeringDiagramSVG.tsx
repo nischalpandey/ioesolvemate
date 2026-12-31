@@ -1,4 +1,5 @@
-import { useMemo } from 'react';
+import { Maximize2, Minimize2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { DiagramElement, EngineeringDiagram } from '../types/exam';
 import { computeResolvedDiagramLabels } from '../utils/diagramLayout';
 
@@ -20,36 +21,72 @@ function getStrokeColor(el: { color?: DiagramElement['color'] }): string {
   }
 }
 
+function wrapBlockLines(raw: string | undefined, maxWidthPx: number): string[] {
+  const parts = String(raw || '').split('\n').map((s) => s.trim()).filter(Boolean);
+  if (parts.length === 0) return [];
+  const approxCharLimit = Math.max(8, Math.floor(maxWidthPx / 7.2));
+  const out: string[] = [];
+  for (const part of parts) {
+    if (part.length <= approxCharLimit) {
+      out.push(part);
+      continue;
+    }
+    const words = part.split(/\s+/);
+    let cur = words[0] || '';
+    for (let i = 1; i < words.length; i++) {
+      if (`${cur} ${words[i]}`.length <= approxCharLimit) {
+        cur = `${cur} ${words[i]}`;
+      } else {
+        out.push(cur);
+        cur = words[i];
+      }
+    }
+    if (cur) out.push(cur);
+  }
+  return out.slice(0, 4);
+}
+
 export function EngineeringDiagramSVG({ diagram }: EngineeringDiagramSVGProps) {
+  const [expanded, setExpanded] = useState(false);
   const elements = useMemo(() => diagram.elements || [], [diagram.elements]);
   const resolvedLabels = useMemo(() => computeResolvedDiagramLabels(elements), [elements]);
 
   return (
-    <figure className="border border-slate-200 bg-white rounded-lg overflow-hidden">
+    <figure className="border border-slate-200 bg-white rounded-xl overflow-hidden shadow-xs">
       <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-4">
-        <figcaption className="text-sm font-medium text-slate-800 truncate">{diagram.title}</figcaption>
-        <span className="text-xs font-mono text-slate-500 whitespace-nowrap shrink-0 uppercase">
-          {diagram.diagramType.replace('_', ' / ')}
-        </span>
+        <figcaption className="text-sm font-semibold text-slate-800 truncate">{diagram.title}</figcaption>
+        <div className="flex items-center gap-3 shrink-0">
+          <span className="text-xs font-mono text-slate-500 whitespace-nowrap uppercase">
+            {diagram.diagramType.replace('_', ' / ')}
+          </span>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-600 hover:text-blue-700 bg-white border border-slate-200 rounded-md transition-colors"
+          >
+            {expanded ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+            {expanded ? 'Standard' : 'Larger'}
+          </button>
+        </div>
       </div>
-      <div className="p-3 bg-white">
+      <div className="p-3 sm:p-5 bg-white">
         <svg
-          viewBox="-12 -10 624 360"
-          className="w-full h-auto max-h-[380px] block"
+          viewBox="-14 -12 628 364"
+          className={`w-full h-auto block ${expanded ? 'max-h-[760px]' : 'max-h-[540px]'}`}
           role="img"
           aria-label={diagram.title}
         >
           <defs>
             <pattern id="draft-grid" width="20" height="20" patternUnits="userSpaceOnUse">
-              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#f1f5f9" strokeWidth="0.8" />
+              <path d="M 20 0 L 0 0 0 20" fill="none" stroke="#f1f5f9" strokeWidth="0.9" />
             </pattern>
-            <marker id="arrow-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <marker id="arrow-dark" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#0f172a" />
             </marker>
-            <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <marker id="arrow-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#b91c1c" />
             </marker>
-            <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#1d4ed8" />
             </marker>
             <pattern id="diag-hatch" width="8" height="8" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
@@ -80,7 +117,7 @@ export function EngineeringDiagramSVG({ diagram }: EngineeringDiagramSVGProps) {
                       x2={x2}
                       y2={y2}
                       stroke={el.style === 'axis' ? '#475569' : el.style === 'dashed' ? '#94a3b8' : color}
-                      strokeWidth={el.style === 'beam' ? 5 : el.style === 'axis' ? 1.5 : el.style === 'dashed' ? 1.4 : 2}
+                      strokeWidth={el.style === 'beam' ? 5.5 : el.style === 'axis' ? 1.8 : el.style === 'dashed' ? 1.6 : 2.4}
                       strokeDasharray={el.style === 'dashed' ? '5 4' : undefined}
                       markerEnd={el.arrowEnd ? markerId : undefined}
                       markerStart={el.arrowStart ? markerId : undefined}
@@ -342,20 +379,31 @@ export function EngineeringDiagramSVG({ diagram }: EngineeringDiagramSVGProps) {
                     );
                   }
                   if (el.shape === 'diamond') {
+                    const bLines = wrapBlockLines(el.text || el.label, w * 0.72);
+                    const bFont = bLines.length > 2 ? 11 : 12.5;
+                    const step = bFont * 1.2;
                     return (
                       <g key={idx}>
                         <polygon
                           points={`${cx},${cy - h / 2} ${cx + w / 2},${cy} ${cx},${cy + h / 2} ${cx - w / 2},${cy}`}
                           fill="#fff"
                           stroke={color}
-                          strokeWidth="2"
+                          strokeWidth="2.4"
                         />
-                        <text x={cx} y={cy} textAnchor="middle" dominantBaseline="middle" fontSize="11.5" fontFamily="DM Sans, sans-serif" fill="#0f172a">
-                          {el.text || el.label}
+                        <text x={cx} y={cy - ((bLines.length - 1) * step) / 2} textAnchor="middle" dominantBaseline="middle" fontSize={bFont} fontWeight="600" fontFamily="DM Sans, sans-serif" fill="#0f172a">
+                          {bLines.map((ln, lIdx) => (
+                            <tspan key={lIdx} x={cx} dy={lIdx === 0 ? 0 : step}>
+                              {ln}
+                            </tspan>
+                          ))}
                         </text>
                       </g>
                     );
                   }
+                  const rectText = el.gateType || el.text || el.label;
+                  const bLines = wrapBlockLines(rectText, w - 10);
+                  const bFont = bLines.length > 2 ? 11 : 12.5;
+                  const step = bFont * 1.22;
                   return (
                     <g key={idx}>
                       <rect
@@ -363,13 +411,17 @@ export function EngineeringDiagramSVG({ diagram }: EngineeringDiagramSVGProps) {
                         y={cy - h / 2}
                         width={w}
                         height={h}
-                        rx={el.shape === 'rounded' ? 10 : 3}
+                        rx={el.shape === 'rounded' ? 10 : 4}
                         fill="#ffffff"
                         stroke={color}
-                        strokeWidth="2"
+                        strokeWidth="2.4"
                       />
-                      <text x={cx} y={cy} textAnchor="middle" dominantBaseline="middle" fontSize="11.5" fontWeight="500" fontFamily="IBM Plex Mono, monospace" fill="#0f172a">
-                        {el.gateType || el.text || el.label}
+                      <text x={cx} y={cy - ((bLines.length - 1) * step) / 2} textAnchor="middle" dominantBaseline="middle" fontSize={bFont} fontWeight="600" fontFamily="IBM Plex Mono, monospace" fill="#0f172a">
+                        {bLines.map((ln, lIdx) => (
+                          <tspan key={lIdx} x={cx} dy={lIdx === 0 ? 0 : step}>
+                            {ln}
+                          </tspan>
+                        ))}
                       </text>
                     </g>
                   );

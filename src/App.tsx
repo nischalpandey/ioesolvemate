@@ -26,6 +26,7 @@ import {
 } from './types/exam';
 import { detectIOEMarks } from './utils/marksDetector';
 import { playCompletionChime, unlockNotificationAudio } from './utils/notificationSound';
+import { sortQuestionsInPaperOrder } from './utils/pdfExport';
 
 const SOLVING_MESSAGES = [
   'Reading your question and checking IOE marks weightage...',
@@ -1234,15 +1235,19 @@ export default function App() {
                             const existsIdx = prev.questions.findIndex(
                               (q) => q.sourceId && q.sourceId === solvedQ.sourceId
                             );
-                            const nextQs =
+                            const merged =
                               existsIdx >= 0
                                 ? prev.questions.map((q, i) => (i === existsIdx ? solvedQ : q))
                                 : [...prev.questions, solvedQ];
+                            const nextQs = sortQuestionsInPaperOrder(merged, prev.indexedQuestions);
+                            const sortedIdx = nextQs.findIndex((q) =>
+                              solvedQ.sourceId ? q.sourceId === solvedQ.sourceId : q === solvedQ
+                            );
                             const updated: ExamPaperSolution = { ...prev, questions: nextQs };
                             setSavedPapers((sp) =>
                               [updated, ...sp.filter((p) => p.id !== updated.id)].slice(0, 15)
                             );
-                            setActiveQuestionIdx(existsIdx >= 0 ? existsIdx : nextQs.length - 1);
+                            setActiveQuestionIdx(sortedIdx >= 0 ? sortedIdx : nextQs.length - 1);
                             return updated;
                           });
                           playCompletionChime();
@@ -1306,12 +1311,16 @@ export default function App() {
                                     const existsIdx = prev.questions.findIndex(
                                       (x) => x.sourceId && x.sourceId === solvedQ.sourceId
                                     );
-                                    const nextQs =
+                                    const merged =
                                       existsIdx >= 0
                                         ? prev.questions.map((x, idx) =>
                                             idx === existsIdx ? solvedQ : x
                                           )
                                         : [...prev.questions, solvedQ];
+                                    const nextQs = sortQuestionsInPaperOrder(
+                                      merged,
+                                      prev.indexedQuestions
+                                    );
                                     const updated: ExamPaperSolution = {
                                       ...prev,
                                       questions: nextQs,

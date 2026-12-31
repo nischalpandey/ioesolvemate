@@ -120,16 +120,16 @@ export function drawEngineeringDiagramOnCanvas(
   const ts = (v = 1) => v * s;
 
   ctx.save();
-  // Subtle pencil bounding margin box (light dashed border like neat student figure frame)
-  ctx.strokeStyle = 'rgba(71, 85, 105, 0.25)';
-  ctx.lineWidth = Math.max(0.8, 1 * s);
-  ctx.setLineDash([5 * s, 4 * s]);
-  ctx.strokeRect(offsetX + 6 * s, offsetY + 6 * s, 588 * s, 328 * s);
+  // Clean pencil figure border
+  ctx.strokeStyle = 'rgba(51, 65, 85, 0.34)';
+  ctx.lineWidth = Math.max(1.1, 1.3 * s);
+  ctx.setLineDash([6 * s, 4 * s]);
+  ctx.strokeRect(offsetX + 4 * s, offsetY + 4 * s, 592 * s, 332 * s);
   ctx.setLineDash([]);
 
-  const pencilColor = '#1c2026';
-  const accentBlue = '#15181d';
-  const accentRed = '#242933';
+  const pencilColor = '#111419';
+  const accentBlue = '#0f1318';
+  const accentRed = '#181c23';
 
   const getColor = (el: { color?: DiagramElement['color'] }) => {
     if (el.color === 'force' || el.color === 'moment') return accentRed;
@@ -145,23 +145,64 @@ export function drawEngineeringDiagramOnCanvas(
     y: number,
     align: CanvasTextAlign = 'center',
     color = pencilColor,
-    size = 14,
-    withHalo = false
+    size = 16,
+    withHalo = false,
+    maxBoxW?: number
   ) => {
     if (!text) return;
     if (!allowInternalLabel && !withHalo) return;
+
+    const rawLines = String(text).split('\n').map((l) => l.trim()).filter(Boolean);
+    if (rawLines.length === 0) return;
+
     ctx.save();
-    ctx.font = `600 ${Math.max(10, Math.round(size * s))}px "Patrick Hand", "Kalam", cursive`;
+    let fontPx = Math.max(12, Math.round(size * s));
+    const buildLines = (px: number) => {
+      ctx.font = `600 ${px}px "Patrick Hand", "Kalam", cursive`;
+      if (!maxBoxW) return rawLines;
+      const out: string[] = [];
+      for (const rl of rawLines) {
+        const words = rl.split(/\s+/);
+        let cur = words[0] || '';
+        for (let i = 1; i < words.length; i++) {
+          const cand = `${cur} ${words[i]}`;
+          if (ctx.measureText(cand).width <= maxBoxW) {
+            cur = cand;
+          } else {
+            out.push(cur);
+            cur = words[i];
+          }
+        }
+        if (cur) out.push(cur);
+      }
+      return out;
+    };
+
+    let lines = buildLines(fontPx);
+    if (maxBoxW) {
+      while (fontPx > 11 && (lines.length > 3 || lines.some((l) => ctx.measureText(l).width > maxBoxW))) {
+        fontPx -= 1;
+        lines = buildLines(fontPx);
+      }
+    }
+
+    ctx.font = `600 ${fontPx}px "Patrick Hand", "Kalam", cursive`;
     ctx.textAlign = align;
     ctx.textBaseline = 'middle';
-    if (withHalo) {
-      ctx.strokeStyle = '#faf6e8';
-      ctx.lineWidth = Math.max(3, 5 * s);
-      ctx.lineJoin = 'round';
-      ctx.strokeText(text, x, y);
-    }
-    ctx.fillStyle = color;
-    ctx.fillText(text, x, y);
+    const lineStep = fontPx * 1.15;
+    const startY = y - ((lines.length - 1) * lineStep) / 2;
+
+    lines.forEach((ln, idx) => {
+      const ly = startY + idx * lineStep;
+      if (withHalo) {
+        ctx.strokeStyle = '#faf6e8';
+        ctx.lineWidth = Math.max(3.5, 6 * s);
+        ctx.lineJoin = 'round';
+        ctx.strokeText(ln, x, ly);
+      }
+      ctx.fillStyle = color;
+      ctx.fillText(ln, x, ly);
+    });
     ctx.restore();
   };
 
@@ -176,7 +217,7 @@ export function drawEngineeringDiagramOnCanvas(
     ctx.fillStyle = strokeCol;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = Math.max(1.2, 1.8 * s);
+    ctx.lineWidth = Math.max(1.6, 2.25 * s);
 
     switch (el.type) {
       case 'line': {
@@ -434,7 +475,7 @@ export function drawEngineeringDiagramOnCanvas(
             pencilCircle(ctx, lx + w * 0.93, cy, 4 * s, rng);
           }
         }
-        drawLabel(el.gateType || el.label || 'GATE', cx - 3 * s, cy, 'center', accentBlue, 12);
+        drawLabel(el.gateType || el.label || 'GATE', cx - 3 * s, cy, 'center', accentBlue, 14, false, w * 0.78);
         break;
       }
 
@@ -447,19 +488,19 @@ export function drawEngineeringDiagramOnCanvas(
           const r = ts(el.r || 18);
           pencilCircle(ctx, cx, cy, r, rng);
           if (el.shape === 'sum') {
-            pencilLine(ctx, cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7, rng, 0.4, 1);
-            pencilLine(ctx, cx - r * 0.7, cy + r * 0.7, cx + r * 0.7, cy - r * 0.7, rng, 0.4, 1);
+            pencilLine(ctx, cx - r * 0.7, cy - r * 0.7, cx + r * 0.7, cy + r * 0.7, rng, 0.35, 1);
+            pencilLine(ctx, cx - r * 0.7, cy + r * 0.7, cx + r * 0.7, cy - r * 0.7, rng, 0.35, 1);
           }
-          drawLabel(el.text || el.label, cx, cy - r - 10 * s, 'center', pencilColor, 12);
+          drawLabel(el.text || el.label, cx, cy - r - 11 * s, 'center', pencilColor, 14.5);
         } else if (el.shape === 'diamond') {
-          pencilLine(ctx, cx, cy - h / 2, cx + w / 2, cy, rng);
-          pencilLine(ctx, cx + w / 2, cy, cx, cy + h / 2, rng);
-          pencilLine(ctx, cx, cy + h / 2, cx - w / 2, cy, rng);
-          pencilLine(ctx, cx - w / 2, cy, cx, cy - h / 2, rng);
-          drawLabel(el.text || el.label, cx, cy, 'center', pencilColor, 12);
+          pencilLine(ctx, cx, cy - h / 2, cx + w / 2, cy, rng, 0.45);
+          pencilLine(ctx, cx + w / 2, cy, cx, cy + h / 2, rng, 0.45);
+          pencilLine(ctx, cx, cy + h / 2, cx - w / 2, cy, rng, 0.45);
+          pencilLine(ctx, cx - w / 2, cy, cx, cy - h / 2, rng, 0.45);
+          drawLabel(el.text || el.label, cx, cy, 'center', pencilColor, 14, false, w * 0.74);
         } else {
           pencilRect(ctx, cx - w / 2, cy - h / 2, w, h, rng);
-          drawLabel(el.text || el.label, cx, cy, 'center', pencilColor, 13);
+          drawLabel(el.text || el.label, cx, cy, 'center', pencilColor, 15, false, w - 10 * s);
         }
         break;
       }
@@ -621,7 +662,7 @@ export function drawEngineeringDiagramOnCanvas(
       ty(lbl.y),
       lbl.align,
       getColor(lbl),
-      lbl.bold ? 14.5 : 13,
+      lbl.bold ? 17 : 15.5,
       true
     );
   }

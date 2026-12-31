@@ -618,7 +618,7 @@ export function paginateQuestionToSheets(
         break;
       }
       case 'diagram': {
-        lineSpan = 10.5; // ~440px vertical space for clear pencil engineering drawing + caption
+        lineSpan = 13.5; // ~567px vertical space for big, clear pencil engineering drawing + caption
         break;
       }
       case 'final_box': {
@@ -769,22 +769,22 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
 
       case 'diagram': {
         const boxTop = lineY(startLine) - 22;
-        const boxH = (lineSpan - 1.2) * LINE_HEIGHT;
-        const diagW = Math.min(TEXT_WIDTH - 36, 740);
+        const boxH = (lineSpan - 1.1) * LINE_HEIGHT;
+        const diagW = TEXT_WIDTH - 24;
         const diagX = MARGIN_LEFT + (TEXT_WIDTH - diagW) / 2;
 
-        drawHandwrittenLine(ctx, item.diagram.title, MARGIN_LEFT + 10, boxTop + 18, smallFont, 'black', rng);
+        drawHandwrittenLine(ctx, item.diagram.title, MARGIN_LEFT + 10, boxTop + 18, bodyFont, 'black', rng);
         drawEngineeringDiagramOnCanvas(
           ctx,
           item.diagram,
           diagX,
-          boxTop + 26,
+          boxTop + 30,
           diagW,
-          boxH - 42,
+          boxH - 48,
           page.pageNumber * 53 + Math.round(startLine * 17)
         );
         if (item.diagram.caption) {
-          drawHandwrittenLine(ctx, item.diagram.caption, MARGIN_LEFT + 18, boxTop + boxH + 8, smallFont, 'blue', rng);
+          drawHandwrittenLine(ctx, item.diagram.caption, MARGIN_LEFT + 16, boxTop + boxH + 10, smallFont, 'blue', rng);
         }
         break;
       }

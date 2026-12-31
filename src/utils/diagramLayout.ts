@@ -21,7 +21,7 @@ export interface LabelRect {
 }
 
 function estimateTextWidth(text: string, fontSize: number): number {
-  return Math.max(10, text.length * fontSize * 0.62 + 6);
+  return Math.max(12, text.length * fontSize * 0.64 + 8);
 }
 
 function toRect(label: PlacedLabel): LabelRect {
@@ -129,7 +129,7 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
           x = mx;
           y = my - 13;
         }
-        fontSize = 11;
+        fontSize = 13;
         break;
       }
 
@@ -146,7 +146,7 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         const isVertical = Math.abs(x2 - x1) < Math.abs(y2 - y1);
         const mx = (x1 + x2) / 2;
         const my = (y1 + y2) / 2;
-        fontSize = 11;
+        fontSize = 13.5;
 
         if (isVertical) {
           const estW = estimateTextWidth(text, fontSize);
@@ -175,7 +175,7 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         const cx = el.x ?? 0;
         const cy = el.y ?? 0;
         const r = el.r ?? 22;
-        fontSize = 11;
+        fontSize = 13.5;
         const estW = estimateTextWidth(text, fontSize);
         // If near left margin or spacious left, prefer left; if squeezed between two circuits, prefer right when open
         if (cx - r - 10 - estW >= 10 && cx < 200) {
@@ -197,7 +197,7 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         text = el.label;
         const cx = el.x ?? 0;
         const cy = el.y ?? 0;
-        fontSize = 11.5;
+        fontSize = 13.5;
         bold = true;
         // Bottom nodes go below; top/middle nodes go above
         align = 'center';
@@ -215,7 +215,7 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         align = 'center';
         x = cx - 4;
         y = cy - h * 0.72;
-        fontSize = 11;
+        fontSize = 13;
         break;
       }
 
@@ -228,7 +228,7 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         align = 'left';
         x = cx + r + 10;
         y = cy;
-        fontSize = 11;
+        fontSize = 13;
         break;
       }
 
@@ -240,7 +240,7 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         const x2 = el.x2 ?? 0;
         const y2 = el.y2 ?? 0;
         const isVertical = Math.abs(x2 - x1) < Math.abs(y2 - y1);
-        fontSize = 11;
+        fontSize = 13.5;
         bold = true;
         if (isVertical) {
           const estW = estimateTextWidth(text, fontSize);
@@ -265,8 +265,8 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         text = el.label;
         align = 'center';
         x = el.x ?? 0;
-        y = (el.y ?? 0) + 40;
-        fontSize = 11;
+        y = (el.y ?? 0) + 42;
+        fontSize = 13;
         break;
       }
 
@@ -280,7 +280,7 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         align = 'center';
         x = (x1 + x2) / 2;
         y = y0 - h - 14;
-        fontSize = 11;
+        fontSize = 13.5;
         bold = true;
         break;
       }
@@ -292,7 +292,7 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         align = 'center';
         x = mid.x;
         y = mid.y - 14;
-        fontSize = 11;
+        fontSize = 13;
         break;
       }
 
@@ -306,8 +306,8 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         const dy = y1 + off - (off > 0 ? 4 : -4);
         align = 'center';
         x = (x1 + x2) / 2;
-        y = dy + (off >= 0 ? 14 : -12);
-        fontSize = 11;
+        y = dy + (off >= 0 ? 15 : -13);
+        fontSize = 13;
         break;
       }
 
@@ -316,8 +316,8 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         text = el.label;
         align = 'center';
         x = (el.x ?? 0) + (el.w ?? 60) / 2;
-        y = (el.y ?? 0) + (el.h ?? 40) + 16;
-        fontSize = 11;
+        y = (el.y ?? 0) + (el.h ?? 40) + 17;
+        fontSize = 13;
         break;
       }
 
@@ -327,7 +327,7 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         align = el.align || 'center';
         x = el.x ?? 0;
         y = el.y ?? 0;
-        fontSize = el.bold ? 12.5 : 11;
+        fontSize = el.bold ? 14.5 : 13;
         bold = !!el.bold;
         break;
       }

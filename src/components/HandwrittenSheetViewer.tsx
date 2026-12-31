@@ -1,4 +1,4 @@
-import { Download, ZoomIn, ZoomOut } from 'lucide-react';
+import { Download, Loader2, ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SolvedQuestion } from '../types/exam';
 import {
@@ -8,9 +8,12 @@ import {
   SHEET_WIDTH,
   SheetPage,
 } from '../utils/handwrittenSheetRenderer';
+import { exportQuestionsToSinglePdf } from '../utils/pdfExport';
 
 interface HandwrittenSheetViewerProps {
   questions: SolvedQuestion[];
+  allQuestions?: SolvedQuestion[];
+  paperTitle?: string;
   activeQuestionIndex?: number;
 }
 
@@ -85,12 +88,19 @@ function SheetCanvasPage({
   );
 }
 
-export function HandwrittenSheetViewer({ questions }: HandwrittenSheetViewerProps) {
+export function HandwrittenSheetViewer({
+  questions,
+  allQuestions,
+  paperTitle,
+}: HandwrittenSheetViewerProps) {
   const [zoom, setZoom] = useState(1);
   const [activePageIndex, setActivePageIndex] = useState<number | 'all'>('all');
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const canvasMapRef = useRef<Map<number, HTMLCanvasElement>>(new Map());
 
   const pages = useMemo(() => renderAllQuestionsToPages(questions), [questions]);
+  const exportTargetQuestions =
+    allQuestions && allQuestions.length > 0 ? allQuestions : questions;
 
   useEffect(() => {
     setActivePageIndex('all');
@@ -104,17 +114,17 @@ export function HandwrittenSheetViewer({ questions }: HandwrittenSheetViewerProp
   const visiblePages =
     activePageIndex === 'all' ? pages : pages.filter((_, idx) => idx === activePageIndex);
 
-  const handleDownloadAll = () => {
-    pages.forEach((p, i) => {
-      const canvas = canvasMapRef.current.get(p.pageNumber);
-      if (!canvas) return;
-      setTimeout(() => {
-        const link = document.createElement('a');
-        link.download = `exam-sheet-page-${String(p.pageNumber).padStart(2, '0')}.png`;
-        link.href = canvas.toDataURL('image/png');
-        link.click();
-      }, i * 180);
-    });
+  const handleDownloadAllPdf = async () => {
+    if (isExportingPdf || exportTargetQuestions.length === 0) return;
+    setIsExportingPdf(true);
+    try {
+      await exportQuestionsToSinglePdf({
+        paperTitle: paperTitle || 'IOE-Answer-Sheet',
+        questions: exportTargetQuestions,
+      });
+    } finally {
+      setIsExportingPdf(false);
+    }
   };
 
   return (
@@ -175,14 +185,26 @@ export function HandwrittenSheetViewer({ questions }: HandwrittenSheetViewerProp
               <ZoomIn className="w-4 h-4" />
             </button>
           </div>
-          {pages.length > 0 && activePageIndex === 'all' && (
+          {exportTargetQuestions.length > 0 && (
             <button
               type="button"
-              onClick={handleDownloadAll}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 rounded-md transition-colors whitespace-nowrap shrink-0"
+              disabled={isExportingPdf}
+              onClick={() => void handleDownloadAllPdf()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 disabled:cursor-not-allowed rounded-md transition-colors whitespace-nowrap shrink-0"
             >
-              <Download className="w-3.5 h-3.5" />
-              Export All Pages
+              {isExportingPdf ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  Building PDF...
+                </>
+              ) : (
+                <>
+                  <Download className="w-3.5 h-3.5" />
+                  {exportTargetQuestions.length > 1
+                    ? `Download All in PDF (${exportTargetQuestions.length} Q)`
+                    : 'Download PDF'}
+                </>
+              )}
             </button>
           )}
         </div>

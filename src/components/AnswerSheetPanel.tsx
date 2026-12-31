@@ -1,5 +1,10 @@
-import { ArrowLeft, FileImage, Printer } from 'lucide-react';
+import { ArrowLeft, Download, FileImage, Loader2, Printer } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { EngineeringDiagram, ExamPaperSolution, OutputMode } from '../types/exam';
+import {
+  exportQuestionsToSinglePdf,
+  sortQuestionsInPaperOrder,
+} from '../utils/pdfExport';
 import { CleanAcademicView } from './CleanAcademicView';
 import { EngineeringDiagramSVG } from './EngineeringDiagramSVG';
 import { HandwrittenSheetViewer } from './HandwrittenSheetViewer';
@@ -46,14 +51,39 @@ export function AnswerSheetPanel({
   onBack,
   backLabel = 'Back to Saved Scripts',
 }: AnswerSheetPanelProps) {
-  const activeQuestion = paper.questions[activeQuestionIdx] || paper.questions[0] || null;
-  const targetQuestions = activeQuestion ? [activeQuestion] : paper.questions;
+  const orderedQuestions = useMemo(
+    () => sortQuestionsInPaperOrder(paper.questions, paper.indexedQuestions),
+    [paper.questions, paper.indexedQuestions]
+  );
+
+  const activeQuestion = orderedQuestions[activeQuestionIdx] || orderedQuestions[0] || null;
+  const targetQuestions = activeQuestion ? [activeQuestion] : orderedQuestions;
   const diagrams = collectDiagrams(targetQuestions);
+
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+  const [pdfProgress, setPdfProgress] = useState<{ done: number; total: number } | null>(null);
 
   const totalMarks =
     paper.requestedMarks === 'auto'
-      ? paper.questions.reduce((acc, q) => acc + (q.marks || 0), 0)
+      ? orderedQuestions.reduce((acc, q) => acc + (q.marks || 0), 0)
       : paper.requestedMarks;
+
+  const handleDownloadAllPdf = async () => {
+    if (isExportingPdf || orderedQuestions.length === 0) return;
+    setIsExportingPdf(true);
+    setPdfProgress({ done: 0, total: orderedQuestions.length });
+    try {
+      await exportQuestionsToSinglePdf({
+        paperTitle: paper.paperTitle,
+        questions: orderedQuestions,
+        indexedQuestions: paper.indexedQuestions,
+        onProgress: (done, total) => setPdfProgress({ done, total }),
+      });
+    } finally {
+      setIsExportingPdf(false);
+      setPdfProgress(null);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -80,7 +110,8 @@ export function AnswerSheetPanel({
             <span>{paper.detectedBranch}</span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">
-              {paper.questions.length} {paper.questions.length === 1 ? 'Question' : 'Questions'}
+              {orderedQuestions.length}{' '}
+              {orderedQuestions.length === 1 ? 'Question' : 'Questions'}
             </span>
             <span aria-hidden="true">·</span>
             <span className="font-mono tabular-nums">
@@ -153,19 +184,42 @@ export function AnswerSheetPanel({
 
           <button
             type="button"
+            disabled={isExportingPdf || orderedQuestions.length === 0}
+            onClick={() => void handleDownloadAllPdf()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-blue-700 hover:bg-blue-800 disabled:opacity-60 disabled:cursor-not-allowed rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            {isExportingPdf ? (
+              <>
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                {pdfProgress && pdfProgress.total > 0
+                  ? `PDF (${pdfProgress.done}/${pdfProgress.total})`
+                  : 'Building PDF...'}
+              </>
+            ) : (
+              <>
+                <Download className="w-3.5 h-3.5" />
+                {orderedQuestions.length > 1
+                  ? `Download All in PDF (${orderedQuestions.length} Q)`
+                  : 'Download PDF'}
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => window.print()}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
           >
             <Printer className="w-3.5 h-3.5" />
-            Print / PDF
+            Print
           </button>
         </div>
       </div>
 
       {/* Multi-question selector tabs when > 1 question */}
-      {paper.questions.length > 1 && (
+      {orderedQuestions.length > 1 && (
         <div className="flex items-center gap-2 overflow-x-auto pb-1 no-print">
-          {paper.questions.map((q, idx) => (
+          {orderedQuestions.map((q, idx) => (
             <button
               key={`${q.questionNumber}-${idx}`}
               type="button"
@@ -186,8 +240,10 @@ export function AnswerSheetPanel({
       {activeTab === 'mode_a' && (
         <HandwrittenSheetViewer
           questions={
-            paper.questions.length > 1 && activeQuestion ? [activeQuestion] : paper.questions
+            orderedQuestions.length > 1 && activeQuestion ? [activeQuestion] : orderedQuestions
           }
+          allQuestions={orderedQuestions}
+          paperTitle={paper.paperTitle}
         />
       )}
 
@@ -204,7 +260,11 @@ export function AnswerSheetPanel({
                 Black pen handwriting · Ruled TU/IOE copy & pencil figures
               </span>
             </div>
-            <HandwrittenSheetViewer questions={[activeQuestion]} />
+            <HandwrittenSheetViewer
+              questions={[activeQuestion]}
+              allQuestions={orderedQuestions}
+              paperTitle={paper.paperTitle}
+            />
           </div>
 
           <div className="space-y-3">
@@ -232,7 +292,7 @@ export function AnswerSheetPanel({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 gap-6">
               {diagrams.map((item, idx) => (
                 <div key={`${item.label}-${idx}`} className="space-y-2">
                   <div className="text-xs font-mono text-slate-500">{item.label}</div>
