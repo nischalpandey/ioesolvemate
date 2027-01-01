@@ -55,6 +55,7 @@ export interface ChartText {
   bold?: boolean;
   color?: string;
   halo?: boolean;
+  fixed?: boolean;
 }
 
 export interface ChartMarker {
@@ -115,6 +116,135 @@ function niceLogTicks(min: number, max: number): number[] {
     }
   }
   return ticks;
+}
+
+function decollideChartTexts(
+  texts: ChartText[],
+  bounds: { minX?: number; maxX?: number; minY?: number; maxY?: number } = {}
+) {
+  const minX = bounds.minX ?? 8;
+  const maxX = bounds.maxX ?? 592;
+  const minY = bounds.minY ?? 10;
+  const maxY = bounds.maxY ?? 330;
+
+  const boxOf = (t: ChartText, ox = t.x, oy = t.y) => {
+    const fs = t.fontSize ?? 11;
+    const w = Math.max(12, t.text.length * fs * 0.62 + 6);
+    const h = fs + 4;
+    const left = t.align === 'left' ? ox : t.align === 'right' ? ox - w : ox - w / 2;
+    return { left, right: left + w, top: oy - h / 2, bottom: oy + h / 2, w, h, cx: left + w / 2, cy: oy };
+  };
+
+  const overlapsBox = (
+    ba: { left: number; right: number; top: number; bottom: number },
+    bb: { left: number; right: number; top: number; bottom: number }
+  ) => !(ba.right + 4 <= bb.left || bb.right + 4 <= ba.left || ba.bottom + 3 <= bb.top || bb.bottom + 3 <= ba.top);
+
+  const clampPos = (t: ChartText, nx: number, ny: number) => {
+    const b = boxOf(t, nx, ny);
+    let x = nx;
+    let y = ny;
+    if (b.left < minX) x += minX - b.left;
+    if (b.right > maxX) x -= b.right - maxX;
+    y = Math.max(minY + b.h / 2, Math.min(maxY - b.h / 2, y));
+    return { x, y };
+  };
+
+  const countCollisionsAt = (idx: number, nx: number, ny: number) => {
+    const t = texts[idx];
+    const bt = boxOf(t, nx, ny);
+    let hits = 0;
+    for (let k = 0; k < texts.length; k++) {
+      if (k === idx) continue;
+      if (overlapsBox(bt, boxOf(texts[k]))) {
+        hits += texts[k].fixed ? 2 : 1;
+      }
+    }
+    return hits;
+  };
+
+  // First ensure all movable labels start inside bounds
+  for (const t of texts) {
+    if (t.fixed) continue;
+    const c = clampPos(t, t.x, t.y);
+    t.x = c.x;
+    t.y = c.y;
+  }
+
+  for (let pass = 0; pass < 32; pass++) {
+    let moved = false;
+    for (let i = 0; i < texts.length; i++) {
+      const a = texts[i];
+      if (a.fixed) continue;
+      const ba = boxOf(a);
+
+      let collidingIdx = -1;
+      for (let j = 0; j < texts.length; j++) {
+        if (i === j) continue;
+        if (overlapsBox(ba, boxOf(texts[j]))) {
+          collidingIdx = j;
+          break;
+        }
+      }
+      if (collidingIdx === -1) continue;
+
+      const b = texts[collidingIdx];
+      const bb = boxOf(b);
+      const overlapY = Math.min(ba.bottom, bb.bottom) - Math.max(ba.top, bb.top) + 5;
+      const overlapX = Math.min(ba.right, bb.right) - Math.max(ba.left, bb.left) + 6;
+      const stepY = Math.max(8, overlapY);
+      const stepX = Math.max(12, Math.min(90, overlapX));
+
+      const preferDown = ba.cy >= bb.cy;
+      const preferRight = ba.cx >= bb.cx;
+      const candidates = [
+        { dx: 0, dy: preferDown ? stepY : -stepY },
+        { dx: 0, dy: preferDown ? -stepY : stepY },
+        { dx: preferRight ? stepX : -stepX, dy: 0 },
+        { dx: preferRight ? -stepX : stepX, dy: 0 },
+        { dx: preferRight ? stepX : -stepX, dy: preferDown ? stepY : -stepY },
+        { dx: preferRight ? -stepX : stepX, dy: preferDown ? -stepY : stepY },
+        { dx: 0, dy: preferDown ? stepY * 2 : -stepY * 2 },
+        { dx: 0, dy: preferDown ? -stepY * 2 : stepY * 2 },
+      ];
+
+      const baseHits = countCollisionsAt(i, a.x, a.y);
+      let best = { x: a.x, y: a.y, hits: baseHits, dist: Infinity };
+
+      for (const cand of candidates) {
+        const clamped = clampPos(a, a.x + cand.dx, a.y + cand.dy);
+        const hits = countCollisionsAt(i, clamped.x, clamped.y);
+        const dist = Math.hypot(clamped.x - a.x, clamped.y - a.y);
+        if (dist < 1) continue;
+        if (hits < best.hits || (hits === best.hits && dist < best.dist && hits === 0)) {
+          best = { x: clamped.x, y: clamped.y, hits, dist };
+          if (hits === 0) break;
+        }
+      }
+
+      if (best.hits < baseHits) {
+        a.x = best.x;
+        a.y = best.y;
+        moved = true;
+      } else if (!b.fixed) {
+        // Symmetric fallback split when both labels are trapped
+        const half = stepY / 2 + 2;
+        if (a.y <= b.y) {
+          const ca = clampPos(a, a.x, a.y - half);
+          const cb = clampPos(b, b.x, b.y + half);
+          a.x = ca.x; a.y = ca.y;
+          b.x = cb.x; b.y = cb.y;
+        } else {
+          const ca = clampPos(a, a.x, a.y + half);
+          const cb = clampPos(b, b.x, b.y - half);
+          a.x = ca.x; a.y = ca.y;
+          b.x = cb.x; b.y = cb.y;
+        }
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +326,7 @@ export function buildSmithChartScene(spec: SmithChartSpec): RenderedChartScene {
         fontSize: 9.5,
         color: '#475569',
         align: 'center',
+        fixed: true,
       });
     }
   }
@@ -223,6 +354,7 @@ export function buildSmithChartScene(spec: SmithChartSpec): RenderedChartScene {
       color: isPrime ? '#0369a1' : '#64748b',
       bold: isPrime,
       halo: true,
+      fixed: true,
     });
   }
 
@@ -244,6 +376,7 @@ export function buildSmithChartScene(spec: SmithChartSpec): RenderedChartScene {
       fontSize: 8.5,
       color: '#64748b',
       halo: true,
+      fixed: true,
     });
   }
 
@@ -421,6 +554,7 @@ export function buildSmithChartScene(spec: SmithChartSpec): RenderedChartScene {
       fontSize: 10.5,
       bold: true,
       color: '#0f172a',
+      fixed: true,
     });
     summaryRows.slice(0, 12).forEach((row, idx) => {
       texts.push({
@@ -430,10 +564,12 @@ export function buildSmithChartScene(spec: SmithChartSpec): RenderedChartScene {
         align: 'left',
         fontSize: 10.5,
         color: idx === 0 ? '#1d4ed8' : '#1e293b',
+        fixed: true,
       });
     });
   }
 
+  decollideChartTexts(texts, { minX: 8, maxX: summaryRows.length > 0 ? 376 : 588, minY: 10, maxY: 330 });
   return { lines, circles, polylines, markers, texts };
 }
 
@@ -632,6 +768,7 @@ export function buildBodePlotScene(rawSpec: BodePlotSpec): RenderedChartScene {
       text: d === 0 ? '1' : d === 1 ? '10' : d === -1 ? '0.1' : `10^${d}`,
       fontSize: 10.5,
       color: '#334155',
+      fixed: true,
     });
     if (d < dMax) {
       for (const mult of [2, 3, 5]) {
@@ -664,6 +801,7 @@ export function buildBodePlotScene(rawSpec: BodePlotSpec): RenderedChartScene {
       fontSize: 10,
       color: isZero ? '#0f172a' : '#475569',
       bold: isZero,
+      fixed: true,
     });
   }
 
@@ -689,6 +827,7 @@ export function buildBodePlotScene(rawSpec: BodePlotSpec): RenderedChartScene {
       fontSize: 10,
       color: isMinus180 ? '#b91c1c' : '#475569',
       bold: isMinus180,
+      fixed: true,
     });
   }
 
@@ -717,9 +856,9 @@ export function buildBodePlotScene(rawSpec: BodePlotSpec): RenderedChartScene {
   });
 
   // Axis Titles
-  texts.push({ x: plotL + 6, y: magT + 11, text: 'Magnitude |G(jω)| (dB)', align: 'left', fontSize: 10.5, bold: true, color: '#0f172a', halo: true });
-  texts.push({ x: plotL + 6, y: phT + 11, text: 'Phase ∠G(jω) (deg)', align: 'left', fontSize: 10.5, bold: true, color: '#0f172a', halo: true });
-  texts.push({ x: (plotL + plotR) / 2, y: phB + 26, text: 'Frequency ω (rad/s) [Log Scale]', fontSize: 11, bold: true, color: '#0f172a' });
+  texts.push({ x: plotL + 6, y: magT + 11, text: 'Magnitude |G(jω)| (dB)', align: 'left', fontSize: 10.5, bold: true, color: '#0f172a', halo: true, fixed: true });
+  texts.push({ x: plotL + 6, y: phT + 11, text: 'Phase ∠G(jω) (deg)', align: 'left', fontSize: 10.5, bold: true, color: '#0f172a', halo: true, fixed: true });
+  texts.push({ x: (plotL + plotR) / 2, y: phB + 26, text: 'Frequency ω (rad/s) [Log Scale]', fontSize: 11, bold: true, color: '#0f172a', fixed: true });
 
   // Asymptotic Curves (dashed)
   if (spec.showAsymptotic !== false) {
@@ -809,7 +948,7 @@ export function buildBodePlotScene(rawSpec: BodePlotSpec): RenderedChartScene {
     markers.push({ x: xgc, y: y0, kind: 'circle', color: '#15803d', radius: 4 });
     lines.push({ x1: xgc, y1: y180, x2: xgc, y2: yPh, stroke: '#15803d', width: 2, arrowEnd: true, arrowStart: true });
     texts.push({
-      x: xgc + 8,
+      x: xgc > 410 ? xgc - 8 : xgc + 8,
       y: (y180 + yPh) / 2,
       text: `PM = ${fmtNum(pmDeg ?? 180 + val.exactDeg)}° (ωgc=${fmtNum(wgc)})`,
       align: xgc > 410 ? 'right' : 'left',
@@ -831,7 +970,7 @@ export function buildBodePlotScene(rawSpec: BodePlotSpec): RenderedChartScene {
     lines.push({ x1: xpc, y1: y0, x2: xpc, y2: yMag, stroke: '#b91c1c', width: 2, arrowEnd: true, arrowStart: true });
     markers.push({ x: xpc, y: y180, kind: 'circle', color: '#b91c1c', radius: 4 });
     texts.push({
-      x: xpc + 8,
+      x: xpc > 410 ? xpc - 8 : xpc + 8,
       y: (y0 + yMag) / 2,
       text: `GM = ${fmtNum(gmDb ?? -val.exactDb)} dB (ωpc=${fmtNum(wpc)})`,
       align: xpc > 410 ? 'right' : 'left',
@@ -851,8 +990,10 @@ export function buildBodePlotScene(rawSpec: BodePlotSpec): RenderedChartScene {
     fontSize: 10,
     color: '#334155',
     halo: true,
+    fixed: true,
   });
 
+  decollideChartTexts(texts, { minX: plotL + 4, maxX: plotR - 4, minY: magT + 4, maxY: phB - 4 });
   return { lines, circles, polylines, markers, texts };
 }
 
@@ -923,12 +1064,12 @@ export function buildXYPlotScene(spec: XYPlotSpec): RenderedChartScene {
   for (const xt of xTicks) {
     const px = mapX(xt);
     lines.push({ x1: px, y1: plotT, x2: px, y2: plotB, stroke: '#e2e8f0', width: 1 });
-    texts.push({ x: px, y: plotB + 14, text: fmtNum(xt), fontSize: 10.5, color: '#475569' });
+    texts.push({ x: px, y: plotB + 14, text: fmtNum(xt), fontSize: 10.5, color: '#475569', fixed: true });
   }
   for (const yt of yTicks) {
     const py = mapY(yt);
     lines.push({ x1: plotL, y1: py, x2: plotR, y2: py, stroke: '#e2e8f0', width: 1 });
-    texts.push({ x: plotL - 8, y: py, text: fmtNum(yt), align: 'right', fontSize: 10.5, color: '#475569' });
+    texts.push({ x: plotL - 8, y: py, text: fmtNum(yt), align: 'right', fontSize: 10.5, color: '#475569', fixed: true });
   }
 
   // Zero origin axes if inside view
@@ -947,8 +1088,8 @@ export function buildXYPlotScene(spec: XYPlotSpec): RenderedChartScene {
   lines.push({ x1: plotL, y1: plotB, x2: plotR + 10, y2: plotB, stroke: '#0f172a', width: 1.8, arrowEnd: true });
   lines.push({ x1: plotL, y1: plotB, x2: plotL, y2: plotT - 10, stroke: '#0f172a', width: 1.8, arrowEnd: true });
 
-  texts.push({ x: (plotL + plotR) / 2, y: plotB + 32, text: spec.xLabel, fontSize: 11.5, bold: true, color: '#0f172a' });
-  texts.push({ x: plotL + 6, y: plotT - 14, text: spec.yLabel, align: 'left', fontSize: 11.5, bold: true, color: '#0f172a' });
+  texts.push({ x: (plotL + plotR) / 2, y: plotB + 32, text: spec.xLabel, fontSize: 11.5, bold: true, color: '#0f172a', fixed: true });
+  texts.push({ x: plotL + 6, y: plotT - 14, text: spec.yLabel, align: 'left', fontSize: 11.5, bold: true, color: '#0f172a', fixed: true });
 
   // Reference lines
   for (const vl of spec.vLines || []) {
@@ -1001,6 +1142,7 @@ export function buildXYPlotScene(spec: XYPlotSpec): RenderedChartScene {
         bold: true,
         color: col,
         halo: true,
+        fixed: true,
       });
     }
   });
@@ -1013,6 +1155,7 @@ export function buildXYPlotScene(spec: XYPlotSpec): RenderedChartScene {
     texts.push({ x: mx + 8, y: my - 10, text: m.label, align: 'left', fontSize: 10.5, bold: true, color: col, halo: true });
   }
 
+  decollideChartTexts(texts, { minX: plotL + 4, maxX: plotR - 4, minY: plotT + 4, maxY: plotB - 4 });
   return { lines, circles, polylines, markers, texts };
 }
 
@@ -1054,6 +1197,7 @@ export function buildPolarPlotScene(spec: PolarPlotSpec): RenderedChartScene {
       fontSize: 9.5,
       color: '#64748b',
       halo: true,
+      fixed: true,
     });
   }
 
@@ -1073,6 +1217,7 @@ export function buildPolarPlotScene(spec: PolarPlotSpec): RenderedChartScene {
         fontSize: 10,
         color: '#334155',
         bold: true,
+        fixed: true,
       });
     }
   }
@@ -1119,6 +1264,7 @@ export function buildPolarPlotScene(spec: PolarPlotSpec): RenderedChartScene {
     });
   }
 
+  decollideChartTexts(texts);
   return { lines, circles, polylines, markers, texts };
 }
 
@@ -1164,16 +1310,16 @@ export function buildPoleZeroScene(spec: PoleZeroPlotSpec): RenderedChartScene {
   for (const xt of niceTicks(xMin, xMax, 6)) {
     const px = mapX(xt);
     lines.push({ x1: px, y1: plotT, x2: px, y2: plotB, stroke: xt === 0 ? '#334155' : '#e2e8f0', width: xt === 0 ? 1.8 : 1 });
-    texts.push({ x: px, y: plotB + 14, text: fmtNum(xt), fontSize: 10, color: '#475569' });
+    texts.push({ x: px, y: plotB + 14, text: fmtNum(xt), fontSize: 10, color: '#475569', fixed: true });
   }
   for (const yt of niceTicks(yMin, yMax, 5)) {
     const py = mapY(yt);
     lines.push({ x1: plotL, y1: py, x2: plotR, y2: py, stroke: yt === 0 ? '#334155' : '#e2e8f0', width: yt === 0 ? 1.8 : 1 });
-    texts.push({ x: plotL - 8, y: py, text: yt === 0 ? '0' : `${fmtNum(yt)}j`, align: 'right', fontSize: 10, color: '#475569' });
+    texts.push({ x: plotL - 8, y: py, text: yt === 0 ? '0' : `${fmtNum(yt)}j`, align: 'right', fontSize: 10, color: '#475569', fixed: true });
   }
 
-  texts.push({ x: plotR + 6, y: mapY(0), text: spec.domain === 'z' ? 'Re(z)' : 'σ', align: 'left', fontSize: 11.5, bold: true, color: '#0f172a' });
-  texts.push({ x: mapX(0), y: plotT - 12, text: spec.domain === 'z' ? 'Im(z)' : 'jω', fontSize: 11.5, bold: true, color: '#0f172a' });
+  texts.push({ x: plotR + 6, y: mapY(0), text: spec.domain === 'z' ? 'Re(z)' : 'σ', align: 'left', fontSize: 11.5, bold: true, color: '#0f172a', fixed: true });
+  texts.push({ x: mapX(0), y: plotT - 12, text: spec.domain === 'z' ? 'Im(z)' : 'jω', fontSize: 11.5, bold: true, color: '#0f172a', fixed: true });
 
   if (spec.domain === 'z') {
     const ox = mapX(0);
@@ -1222,6 +1368,7 @@ export function buildPoleZeroScene(spec: PoleZeroPlotSpec): RenderedChartScene {
     }
   }
 
+  decollideChartTexts(texts, { minX: plotL + 4, maxX: plotR - 4, minY: plotT + 4, maxY: plotB - 4 });
   return { lines, circles, polylines, markers, texts };
 }
 

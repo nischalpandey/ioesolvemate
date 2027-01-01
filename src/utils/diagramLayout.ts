@@ -22,7 +22,7 @@ export interface LabelRect {
 }
 
 function estimateTextWidth(text: string, fontSize: number): number {
-  return Math.max(12, text.length * fontSize * 0.64 + 8);
+  return Math.max(14, text.length * fontSize * 0.68 + 10);
 }
 
 function toRect(label: PlacedLabel): LabelRect {
@@ -356,8 +356,8 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
     labels.push(placed);
   });
 
-  // Iterative collision resolution: nudge overlapping labels vertically away from each other
-  for (let pass = 0; pass < 16; pass++) {
+  // Iterative 2D collision resolution: nudge overlapping labels apart vertically (or horizontally if edge-clamped)
+  for (let pass = 0; pass < 28; pass++) {
     let moved = false;
     for (let i = 0; i < labels.length; i++) {
       for (let j = i + 1; j < labels.length; j++) {
@@ -365,10 +365,12 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
         const b = labels[j];
         const ra = toRect(a);
         const rb = toRect(b);
-        if (rectsOverlap(ra, rb, 5)) {
+        if (rectsOverlap(ra, rb, 6)) {
           moved = true;
-          const overlapY = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top) + 6;
-          const pushY = Math.max(8, overlapY / 2 + 1);
+          const overlapY = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top) + 7;
+          const pushY = Math.max(9, overlapY / 2 + 1.5);
+          const prevAY = a.y;
+          const prevBY = b.y;
           if (a.y <= b.y) {
             a.y -= pushY;
             b.y += pushY;
@@ -378,6 +380,20 @@ export function computeResolvedDiagramLabels(elements: DiagramElement[]): Map<nu
           }
           clampToCanvas(a);
           clampToCanvas(b);
+
+          // If edge clamping prevented vertical separation, nudge horizontally apart
+          if (Math.abs(a.y - prevAY) < 1 && Math.abs(b.y - prevBY) < 1) {
+            const pushX = 18;
+            if (a.x <= b.x) {
+              a.x -= pushX;
+              b.x += pushX;
+            } else {
+              a.x += pushX;
+              b.x -= pushX;
+            }
+            clampToCanvas(a);
+            clampToCanvas(b);
+          }
         }
       }
     }

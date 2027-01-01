@@ -1,7 +1,24 @@
 {
-  "name": "react-example",
-  "private": true,
-  "version": "0.0.0",
+  "name": "ioe-solvemate",
+  "version": "1.0.0",
+  "description": "University-grade engineering exam question solver for IOE (Tribhuvan University, Nepal) generating step-by-step KaTeX solutions, labelled engineering diagrams & plots, and realistic handwritten answer sheets.",
+  "license": "Apache-2.0",
+  "keywords": [
+    "ioe",
+    "tribhuvan-university",
+    "engineering",
+    "exam-solver",
+    "handwritten-notes",
+    "katex",
+    "smith-chart",
+    "bode-plot",
+    "gemini",
+    "react",
+    "typescript"
+  ],
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",

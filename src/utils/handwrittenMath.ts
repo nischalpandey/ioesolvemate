@@ -450,8 +450,8 @@ export function measureMathNodes(
         const denM = measureMathNodes(ctx, node.den, subPx, fontWeight, fontFamily);
         width += Math.max(numM.width, denM.width) + 12;
         const barOffset = fontPx * 0.28;
-        const needAscent = barOffset + 4 + numM.ascent + numM.descent;
-        const needDescent = 4 + denM.ascent + denM.descent - barOffset;
+        const needAscent = barOffset + 6 + numM.ascent + numM.descent;
+        const needDescent = 6 + denM.ascent + denM.descent - barOffset;
         ascent = Math.max(ascent, needAscent);
         descent = Math.max(descent, Math.max(fontPx * 0.35, needDescent));
         break;
@@ -460,14 +460,14 @@ export function measureMathNodes(
         const innerM = measureMathNodes(ctx, node.inner, fontPx, fontWeight, fontFamily);
         const idxW = node.index ? measureMathNodes(ctx, node.index, Math.round(fontPx * 0.58), fontWeight, fontFamily).width : 0;
         width += Math.max(14, idxW + 12) + innerM.width + 6;
-        ascent = Math.max(ascent, innerM.ascent + 6);
-        descent = Math.max(descent, innerM.descent + 2);
+        ascent = Math.max(ascent, innerM.ascent + 7);
+        descent = Math.max(descent, innerM.descent + 3);
         break;
       }
       case 'overline': {
         const innerM = measureMathNodes(ctx, node.inner, fontPx, fontWeight, fontFamily);
         width += innerM.width + 2;
-        ascent = Math.max(ascent, innerM.ascent + 5);
+        ascent = Math.max(ascent, innerM.ascent + 6);
         descent = Math.max(descent, innerM.descent);
         break;
       }
@@ -476,9 +476,17 @@ export function measureMathNodes(
         const scrPx = Math.max(12, Math.round(fontPx * 0.68));
         const subM = node.sub ? measureMathNodes(ctx, node.sub, scrPx, fontWeight, fontFamily) : null;
         const supM = node.sup ? measureMathNodes(ctx, node.sup, scrPx, fontWeight, fontFamily) : null;
-        width += baseM.width + Math.max(subM?.width || 0, supM?.width || 0) + 1;
-        if (supM) ascent = Math.max(ascent, baseM.ascent * 0.65 + supM.ascent + supM.descent);
-        if (subM) descent = Math.max(descent, baseM.descent * 0.4 + subM.ascent + subM.descent);
+        width += baseM.width + Math.max(subM?.width || 0, supM?.width || 0) + 2;
+        const supRaise = fontPx * 0.42;
+        const subDrop = fontPx * 0.24;
+        if (supM) {
+          ascent = Math.max(ascent, supRaise + supM.ascent);
+          descent = Math.max(descent, Math.max(0, supM.descent - supRaise));
+        }
+        if (subM) {
+          descent = Math.max(descent, subDrop + subM.descent);
+          ascent = Math.max(ascent, Math.max(0, subM.ascent - subDrop));
+        }
         ascent = Math.max(ascent, baseM.ascent);
         descent = Math.max(descent, baseM.descent);
         break;
@@ -684,19 +692,24 @@ export function wrapMixedContentToLines(
     return m[0].length < input.length;
   })();
 
+  const calcLineUnits = (asc: number, desc: number, minMathUnits: number) => {
+    const totalH = asc + desc + 10;
+    if (totalH <= lineHeightPx * 0.96) return minMathUnits;
+    return Math.max(minMathUnits, Math.ceil((totalH / lineHeightPx) * 2) / 2);
+  };
+
   if (treatWholeAsMath && !hasWrappedMathTokens) {
     // Split on explicit '=' / '⇒' or spaces when too wide
     const wholeNodes = parseLatexToAst(input);
     const wholeM = measureMathNodes(ctx, wholeNodes, fontPx, fontWeight, fontFamily);
     if (wholeM.width <= maxWidth) {
-      const units = Math.max(1, Math.ceil((wholeM.ascent + wholeM.descent + 8) / lineHeightPx));
       return [
         {
           segments: [{ isMath: true, raw: input, nodes: wholeNodes, metrics: wholeM }],
           width: wholeM.width,
           ascent: wholeM.ascent,
           descent: wholeM.descent,
-          lineUnits: Math.max(1.2, units),
+          lineUnits: calcLineUnits(wholeM.ascent, wholeM.descent, 1.25),
         },
       ];
     }
@@ -727,13 +740,12 @@ export function wrapMixedContentToLines(
       } else {
         const lNodes = parseLatexToAst(lineStr);
         const lM = measureMathNodes(ctx, lNodes, fontPx, fontWeight, fontFamily);
-        const units = Math.max(1, Math.ceil((lM.ascent + lM.descent + 8) / lineHeightPx));
         lines.push({
           segments: [{ isMath: true, raw: lineStr, nodes: lNodes, metrics: lM }],
           width: lM.width,
           ascent: lM.ascent,
           descent: lM.descent,
-          lineUnits: Math.max(1.2, units),
+          lineUnits: calcLineUnits(lM.ascent, lM.descent, 1.25),
         });
         lineStr = ch;
       }
@@ -741,13 +753,12 @@ export function wrapMixedContentToLines(
     if (lineStr) {
       const lNodes = parseLatexToAst(lineStr);
       const lM = measureMathNodes(ctx, lNodes, fontPx, fontWeight, fontFamily);
-      const units = Math.max(1, Math.ceil((lM.ascent + lM.descent + 8) / lineHeightPx));
       lines.push({
         segments: [{ isMath: true, raw: lineStr, nodes: lNodes, metrics: lM }],
         width: lM.width,
         ascent: lM.ascent,
         descent: lM.descent,
-        lineUnits: Math.max(1.2, units),
+        lineUnits: calcLineUnits(lM.ascent, lM.descent, 1.25),
       });
     }
     return lines;
@@ -783,8 +794,8 @@ export function wrapMixedContentToLines(
 
   const flush = () => {
     if (curSegs.length === 0) return;
-    const totalH = curAsc + curDesc + 6;
-    const units = totalH > lineHeightPx * 1.15 ? Math.ceil((totalH / lineHeightPx) * 2) / 2 : 1;
+    const hasTallMath = curSegs.some((s) => s.isMath && (s.metrics.ascent + s.metrics.descent) > lineHeightPx * 0.85);
+    const units = calcLineUnits(curAsc, curDesc, hasTallMath ? 1.25 : 1);
     lines.push({
       segments: curSegs,
       width: curWidth,

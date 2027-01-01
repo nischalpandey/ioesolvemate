@@ -55,7 +55,11 @@ export function MathBlock({ latex, displayMode = true, className = '' }: MathBlo
 
   return (
     <span
-      className={`overflow-x-auto max-w-full ${displayMode ? 'block py-1' : 'inline-block align-middle'} ${className}`}
+      className={`max-w-full ${
+        displayMode
+          ? 'overflow-x-auto block py-1.5'
+          : 'inline-block align-middle py-0.5 leading-normal'
+      } ${className}`}
       dangerouslySetInnerHTML={{ __html: html }}
     />
   );

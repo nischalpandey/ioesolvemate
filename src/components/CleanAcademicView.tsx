@@ -30,7 +30,7 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
       {question.givenData.length > 0 && (
         <section className="space-y-2.5">
           <h3 className="text-sm font-semibold text-slate-900 tracking-tight">Given:</h3>
-          <div className="border border-slate-200 rounded-lg overflow-hidden">
+          <div className="border border-slate-200 rounded-lg overflow-x-auto">
             <table className="w-full text-sm text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-600">
                 <tr>
@@ -108,12 +108,12 @@ export function CleanAcademicView({ question }: CleanAcademicViewProps) {
         <section className="divide-y divide-slate-100 border border-slate-200 rounded-lg">
           {question.solutionSteps.map((step, idx) => (
             <div key={idx} className="p-4 sm:p-5 space-y-2.5">
-              <div className="flex items-baseline justify-between gap-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
                 <h4 className="text-sm font-semibold text-slate-900">
                   Step {idx + 1}: <RichMathText text={step.stepTitle} />
                 </h4>
                 {step.intermediateResult && (
-                  <span className="text-xs font-mono text-blue-700 tabular-nums shrink-0">
+                  <span className="text-xs font-mono text-blue-700 tabular-nums max-w-full">
                     ⇒ <RichMathText text={step.intermediateResult} />
                   </span>
                 )}

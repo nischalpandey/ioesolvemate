@@ -173,9 +173,9 @@ export function PaperQuestionPicker({
                   )}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-600 line-clamp-2 leading-snug">
+              <div className="text-[11px] text-slate-600 leading-relaxed max-h-14 overflow-hidden">
                 <RichMathText text={q.questionStatement} />
-              </p>
+              </div>
             </button>
           );
         })}

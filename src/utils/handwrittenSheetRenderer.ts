@@ -47,6 +47,8 @@ interface SheetPage {
     wrappedLines?: string[];
     wrappedMixed?: WrappedMixedLine[];
     wrappedSecondaryMixed?: WrappedMixedLine[];
+    wrappedVerificationLines?: string[];
+    wrappedVerificationMixed?: WrappedMixedLine[];
   }>;
 }
 
@@ -637,34 +639,48 @@ export function paginateQuestionToSheets(
       const colCount = Math.max(1, block.table.headers.length);
       const colW = tblW / colCount;
       const tableFont = '400 20px "Kalam", cursive';
+      const headerFont = '700 20px "Kalam", cursive';
       const cellMaxW = Math.max(40, colW - 16);
+      const subLineH = Math.round(LINE_HEIGHT * 0.84);
+
+      const measureCellUnits = (raw: string, fontStr: string, weight: string): number => {
+        if (containsStackedMathOrLatex(raw)) {
+          return Math.max(
+            1,
+            wrapMixedContentToLines(ctx, raw, cellMaxW, 20, subLineH, false, weight).reduce(
+              (sum, ln) => sum + ln.lineUnits,
+              0
+            )
+          );
+        }
+        return Math.max(1, wrapTextToLines(ctx, raw, cellMaxW, fontStr).length);
+      };
+
+      const headerUnits = Math.max(
+        1,
+        ...block.table.headers.map((h) => measureCellUnits(String(h ?? ''), headerFont, '700'))
+      );
+      const headerH = Math.max(LINE_HEIGHT, headerUnits * subLineH + 12);
+      const headerAndTitleLines = headerH / LINE_HEIGHT + 0.45;
 
       const totalRows = block.table.rows.length;
       let rStart = 0;
       while (rStart < totalRows || totalRows === 0) {
         let avail = Math.floor(LINES_PER_PAGE - 1.5 - cursorLine);
-        if (avail < 4) {
+        if (avail < headerAndTitleLines + 1.5) {
           pushNewPage();
           avail = Math.floor(LINES_PER_PAGE - 1.5 - cursorLine);
         }
-        let usedLines = 1.6; // title + header
+        let usedLines = headerAndTitleLines;
         let rEnd = rStart;
         while (rEnd < totalRows) {
           const row = block.table.rows[rEnd] || [];
           const maxRowUnits = Math.max(
             1,
-            ...row.map((cell) => {
-              const s = String(cell ?? '');
-              if (containsStackedMathOrLatex(s)) {
-                return wrapMixedContentToLines(ctx, s, cellMaxW, 20, LINE_HEIGHT * 0.84, false, '400').reduce(
-                  (sum, ln) => sum + ln.lineUnits,
-                  0
-                );
-              }
-              return wrapTextToLines(ctx, s, cellMaxW, tableFont).length;
-            })
+            ...row.map((cell) => measureCellUnits(String(cell ?? ''), tableFont, '400'))
           );
-          const rowSpan = maxRowUnits * 0.92;
+          const rowH = Math.max(LINE_HEIGHT * 0.92, maxRowUnits * subLineH + 10);
+          const rowSpan = rowH / LINE_HEIGHT;
           if (usedLines + rowSpan > avail && rEnd > rStart) break;
           usedLines += rowSpan;
           rEnd++;
@@ -677,10 +693,10 @@ export function paginateQuestionToSheets(
         };
         currentPage.items.push({
           startLine: cursorLine,
-          lineSpan: usedLines + 0.6,
+          lineSpan: usedLines + 0.65,
           item: tableSlice,
         });
-        cursorLine += usedLines + 0.6;
+        cursorLine += usedLines + 0.65;
         if (totalRows === 0 || rEnd >= totalRows) break;
         rStart = rEnd;
         pushNewPage();
@@ -692,16 +708,18 @@ export function paginateQuestionToSheets(
     let wrappedLines: string[] | undefined;
     let wrappedMixed: WrappedMixedLine[] | undefined;
     let wrappedSecondaryMixed: WrappedMixedLine[] | undefined;
+    let wrappedVerificationLines: string[] | undefined;
+    let wrappedVerificationMixed: WrappedMixedLine[] | undefined;
 
     switch (block.kind) {
       case 'q_header': {
         const stmt = `Q: ${block.statement}`;
         if (containsStackedMathOrLatex(stmt)) {
           wrappedMixed = wrapMixedContentToLines(ctx, stmt, TEXT_WIDTH - 10, 26, LINE_HEIGHT, false, '700');
-          lineSpan = wrappedMixed.reduce((a, b) => a + b.lineUnits, 0) + 1;
+          lineSpan = wrappedMixed.reduce((a, b) => a + b.lineUnits, 0) + 1.1;
         } else {
           wrappedLines = wrapTextToLines(ctx, stmt, TEXT_WIDTH - 10, boldFont);
-          lineSpan = wrappedLines.length + 1;
+          lineSpan = wrappedLines.length + 1.0;
         }
         break;
       }
@@ -727,7 +745,7 @@ export function paginateQuestionToSheets(
         } else {
           wrappedLines = [block.label];
         }
-        lineSpan = eqUnits + noteUnits + 1.8;
+        lineSpan = eqUnits + noteUnits + 2.15;
         break;
       }
       case 'equation': {
@@ -737,13 +755,16 @@ export function paginateQuestionToSheets(
         if (block.result) {
           const resStr = `⇒  ${block.result}`;
           wrappedSecondaryMixed = wrapMixedContentToLines(ctx, resStr, TEXT_WIDTH - 64, 24, LINE_HEIGHT, containsStackedMathOrLatex(block.result), '600');
-          resUnits = wrappedSecondaryMixed.reduce((a, b) => a + b.lineUnits, 0) + 0.2;
+          resUnits = wrappedSecondaryMixed.reduce((a, b) => a + b.lineUnits, 0) + 0.25;
         }
         lineSpan = eqUnits + resUnits;
         break;
       }
       case 'diagram': {
-        lineSpan = 13.5; // ~567px vertical space for big, clear pencil engineering drawing + caption
+        const capLinesCount = block.diagram.caption
+          ? wrapTextToLines(ctx, latexToReadableUnicode(block.diagram.caption), TEXT_WIDTH - 32, '400 21px "Kalam", cursive').length
+          : 0;
+        lineSpan = 13.5 + Math.max(0, capLinesCount - 1) * 0.85;
         break;
       }
       case 'final_box': {
@@ -752,15 +773,26 @@ export function paginateQuestionToSheets(
         let sumUnits = 0;
         if (block.summary) {
           if (containsStackedMathOrLatex(block.summary)) {
-            wrappedSecondaryMixed = wrapMixedContentToLines(ctx, block.summary, TEXT_WIDTH - 40, 25, LINE_HEIGHT, false, '400');
+            wrappedSecondaryMixed = wrapMixedContentToLines(ctx, block.summary, TEXT_WIDTH - 44, 25, LINE_HEIGHT, false, '400');
             sumUnits = wrappedSecondaryMixed.reduce((a, b) => a + b.lineUnits, 0);
           } else {
-            const sumLines = wrapTextToLines(ctx, block.summary, TEXT_WIDTH - 40, bodyFont);
+            const sumLines = wrapTextToLines(ctx, block.summary, TEXT_WIDTH - 44, bodyFont);
             wrappedLines = sumLines;
             sumUnits = sumLines.length;
           }
         }
-        lineSpan = resUnits + sumUnits + 2.2;
+        let verUnits = 0;
+        if (block.verification) {
+          const verStr = `Check: ${block.verification}`;
+          if (containsStackedMathOrLatex(verStr)) {
+            wrappedVerificationMixed = wrapMixedContentToLines(ctx, verStr, TEXT_WIDTH - 36, 21, LINE_HEIGHT, false, '400');
+            verUnits = wrappedVerificationMixed.reduce((a, b) => a + b.lineUnits, 0) + 0.35;
+          } else {
+            wrappedVerificationLines = wrapTextToLines(ctx, verStr, TEXT_WIDTH - 36, '400 21px "Kalam", cursive');
+            verUnits = wrappedVerificationLines.length * 0.88 + 0.35;
+          }
+        }
+        lineSpan = resUnits + sumUnits + verUnits + wrappedMixed.length * 0.28 + 2.35;
         break;
       }
       case 'spacer': {
@@ -780,6 +812,8 @@ export function paginateQuestionToSheets(
       wrappedLines,
       wrappedMixed,
       wrappedSecondaryMixed,
+      wrappedVerificationLines,
+      wrappedVerificationMixed,
     });
     cursorLine += lineSpan;
   }
@@ -815,7 +849,16 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
   const lineY = (lineIdx: number) => TOP_HEADER_Y + lineIdx * LINE_HEIGHT - 9;
 
   for (const placed of page.items) {
-    const { item, startLine, lineSpan, wrappedLines = [], wrappedMixed, wrappedSecondaryMixed } = placed;
+    const {
+      item,
+      startLine,
+      lineSpan,
+      wrappedLines = [],
+      wrappedMixed,
+      wrappedSecondaryMixed,
+      wrappedVerificationLines,
+      wrappedVerificationMixed,
+    } = placed;
     const baseY = lineY(startLine);
 
     const drawMixedBlock = (
@@ -840,20 +883,28 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
 
     switch (item.kind) {
       case 'q_header': {
-        // Write Q.No. inside left margin in black pen + double underline
-        drawHandwrittenLine(ctx, item.qNum, 38, baseY, '700 27px "Kalam", cursive', 'black', rng);
-        drawRulerLine(ctx, 36, baseY + 6, 128, baseY + 6, '#111318', 2.2, rng);
+        // Fit Q.No. cleanly inside left margin (x=32..132) without crossing red margin line
+        let qFontPx = 26;
+        ctx.save();
+        while (qFontPx > 18) {
+          ctx.font = `700 ${qFontPx}px "Kalam", cursive`;
+          if (ctx.measureText(item.qNum).width <= 96) break;
+          qFontPx -= 1;
+        }
+        ctx.restore();
+        drawHandwrittenLine(ctx, item.qNum, 34, baseY, `700 ${qFontPx}px "Kalam", cursive`, 'black', rng);
+        drawRulerLine(ctx, 34, baseY + 6, 128, baseY + 6, '#111318', 2.2, rng);
 
         let endLineNum = startLine + Math.max(1, wrappedLines.length) - 1;
         if (wrappedMixed && wrappedMixed.length > 0) {
-          endLineNum = drawMixedBlock(wrappedMixed, MARGIN_LEFT, startLine, 26, '#111318', '700') - 0.5;
+          endLineNum = drawMixedBlock(wrappedMixed, MARGIN_LEFT, startLine, 26, '#111318', '700') - 0.35;
         } else {
           wrappedLines.forEach((line, i) => {
             drawHandwrittenLine(ctx, line, MARGIN_LEFT, lineY(startLine + i), boldFont, 'black', rng);
           });
         }
         const endLineY = lineY(endLineNum);
-        drawRulerLine(ctx, MARGIN_LEFT, endLineY + 10, SHEET_WIDTH - MARGIN_RIGHT, endLineY + 10, 'rgba(17,19,24,0.45)', 1.2, rng);
+        drawRulerLine(ctx, MARGIN_LEFT, endLineY + 12, SHEET_WIDTH - MARGIN_RIGHT, endLineY + 12, 'rgba(17,19,24,0.45)', 1.2, rng);
         break;
       }
 
@@ -918,7 +969,7 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
         const boxX = MARGIN_LEFT + 14;
         const boxY = lineY(startLine) - 24;
         const boxW = TEXT_WIDTH - 28;
-        const boxH = Math.max(58, eqUnits * LINE_HEIGHT + 34);
+        const boxH = Math.max(68, eqUnits * LINE_HEIGHT + 46);
 
         // Very subtle graphite-tint box interior
         ctx.save();
@@ -929,7 +980,7 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
         drawHandBox(ctx, boxX, boxY, boxW, boxH, '#111318', 2.1, rng, false);
         drawHandwrittenLine(ctx, `${latexToReadableUnicode(item.label)}:`, boxX + 14, boxY + 24, smallFont, 'black', rng);
 
-        let curPy = boxY + 34;
+        let curPy = boxY + 36;
         for (const ln of eqLinesMixed) {
           const slotH = ln.lineUnits * LINE_HEIGHT;
           const contentH = ln.ascent + ln.descent;
@@ -948,7 +999,13 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
               noteY += slotH;
             }
           } else {
-            drawHandwrittenLine(ctx, `where ${item.note}`, boxX + 8, boxY + boxH + 26, smallFont, 'black', rng);
+            const plainNoteLines =
+              wrappedLines.length > 1
+                ? wrappedLines.slice(1)
+                : wrapTextToLines(ctx, `where ${item.note}`, TEXT_WIDTH - 48, smallFont);
+            plainNoteLines.forEach((nl, i) => {
+              drawHandwrittenLine(ctx, nl, boxX + 8, boxY + boxH + 26 + i * LINE_HEIGHT, smallFont, 'black', rng);
+            });
           }
         }
         break;
@@ -977,11 +1034,25 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
 
       case 'diagram': {
         const boxTop = lineY(startLine) - 22;
-        const boxH = (lineSpan - 1.1) * LINE_HEIGHT;
+        const capLines = item.diagram.caption
+          ? wrapTextToLines(ctx, latexToReadableUnicode(item.diagram.caption), TEXT_WIDTH - 32, smallFont)
+          : [];
+        const extraCapH = Math.max(0, capLines.length - 1) * (LINE_HEIGHT * 0.85);
+        const boxH = (lineSpan - 1.1) * LINE_HEIGHT - extraCapH;
         const diagW = TEXT_WIDTH - 24;
         const diagX = MARGIN_LEFT + (TEXT_WIDTH - diagW) / 2;
 
-        drawHandwrittenLine(ctx, latexToReadableUnicode(item.diagram.title), MARGIN_LEFT + 10, boxTop + 18, bodyFont, 'black', rng);
+        // Fit diagram title inside available width
+        const cleanDiagTitle = latexToReadableUnicode(item.diagram.title);
+        let tPx = 25;
+        ctx.save();
+        while (tPx > 19) {
+          ctx.font = `400 ${tPx}px "Kalam", cursive`;
+          if (ctx.measureText(cleanDiagTitle).width <= TEXT_WIDTH - 24) break;
+          tPx -= 1;
+        }
+        ctx.restore();
+        drawHandwrittenLine(ctx, cleanDiagTitle, MARGIN_LEFT + 10, boxTop + 18, `400 ${tPx}px "Kalam", cursive`, 'black', rng);
         drawEngineeringDiagramOnCanvas(
           ctx,
           item.diagram,
@@ -991,9 +1062,9 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
           boxH - 48,
           page.pageNumber * 53 + Math.round(startLine * 17)
         );
-        if (item.diagram.caption) {
-          drawHandwrittenLine(ctx, latexToReadableUnicode(item.diagram.caption), MARGIN_LEFT + 16, boxTop + boxH + 10, smallFont, 'blue', rng);
-        }
+        capLines.forEach((cl, ci) => {
+          drawHandwrittenLine(ctx, cl, MARGIN_LEFT + 16, boxTop + boxH + 10 + ci * 30, smallFont, 'blue', rng);
+        });
         break;
       }
 
@@ -1126,14 +1197,14 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
           wrappedSecondaryMixed && wrappedSecondaryMixed.length > 0
             ? wrappedSecondaryMixed
             : item.summary && containsStackedMathOrLatex(item.summary)
-            ? wrapMixedContentToLines(ctx, item.summary, TEXT_WIDTH - 40, 25, LINE_HEIGHT, false, '400')
+            ? wrapMixedContentToLines(ctx, item.summary, TEXT_WIDTH - 44, 25, LINE_HEIGHT, false, '400')
             : undefined;
-        const sumLines = !sumMixed && item.summary ? wrapTextToLines(ctx, item.summary, TEXT_WIDTH - 40, bodyFont) : [];
+        const sumLines = !sumMixed && item.summary ? wrapTextToLines(ctx, item.summary, TEXT_WIDTH - 44, bodyFont) : [];
         const sumUnits = sumMixed ? sumMixed.reduce((a, b) => a + b.lineUnits, 0) : sumLines.length;
         const boxX = MARGIN_LEFT + 12;
         const boxY = lineY(startLine) - 20;
         const boxW = TEXT_WIDTH - 24;
-        const boxH = Math.max(76, (resUnits + sumUnits) * LINE_HEIGHT + 28);
+        const boxH = Math.max(82, (resUnits + sumUnits) * LINE_HEIGHT + resMixed.length * 10 + 34);
 
         ctx.save();
         ctx.fillStyle = 'rgba(17, 19, 24, 0.035)';
@@ -1143,7 +1214,7 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
         // Double-lined black pen answer box
         drawHandBox(ctx, boxX, boxY, boxW, boxH, '#111318', 2.4, rng, true);
 
-        let curPy = boxY + 12;
+        let curPy = boxY + 14;
         for (const ln of resMixed) {
           const slotH = ln.lineUnits * LINE_HEIGHT;
           const contentH = ln.ascent + ln.descent;
@@ -1152,7 +1223,7 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
           // Double underline final answer in black pen
           drawRulerLine(ctx, boxX + 20, baseline + ln.descent + 4, boxX + 20 + ln.width, baseline + ln.descent + 4, '#111318', 2.1, rng);
           drawRulerLine(ctx, boxX + 20, baseline + ln.descent + 9, boxX + 20 + ln.width, baseline + ln.descent + 9, '#111318', 1.4, rng);
-          curPy += slotH;
+          curPy += slotH + 10;
         }
 
         if (sumMixed) {
@@ -1171,10 +1242,9 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
 
         if (item.verification) {
           const verStr = `Check: ${item.verification}`;
-          if (containsStackedMathOrLatex(verStr)) {
-            const verMixed = wrapMixedContentToLines(ctx, verStr, TEXT_WIDTH - 36, 21, LINE_HEIGHT, false, '400');
-            let vy = boxY + boxH + 10;
-            for (const ln of verMixed) {
+          if (wrappedVerificationMixed && wrappedVerificationMixed.length > 0) {
+            let vy = boxY + boxH + 12;
+            for (const ln of wrappedVerificationMixed) {
               const slotH = ln.lineUnits * LINE_HEIGHT;
               const contentH = ln.ascent + ln.descent;
               const baseline = vy + Math.max(ln.ascent + 2, (slotH - contentH) / 2 + ln.ascent);
@@ -1182,7 +1252,13 @@ export function renderSheetPageToCanvas(canvas: HTMLCanvasElement, page: SheetPa
               vy += slotH;
             }
           } else {
-            drawHandwrittenLine(ctx, verStr, boxX + 8, boxY + boxH + 26, smallFont, 'black', rng);
+            const verLines =
+              wrappedVerificationLines && wrappedVerificationLines.length > 0
+                ? wrappedVerificationLines
+                : wrapTextToLines(ctx, verStr, TEXT_WIDTH - 36, smallFont);
+            verLines.forEach((vl, vi) => {
+              drawHandwrittenLine(ctx, vl, boxX + 8, boxY + boxH + 28 + vi * Math.round(LINE_HEIGHT * 0.88), smallFont, 'black', rng);
+            });
           }
         }
         break;
